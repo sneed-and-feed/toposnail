@@ -190,7 +190,7 @@ def sharpen_binary_tiebreak_rho(
 ) -> np.ndarray:
     """
     Apply Theorem 2.2 deterministic so(C) boundary tie-break sharpening to a 3D density field
-    and quantize onto the exact 8-bit grid uint8 / 255.0 so Python raw fields and WebGL2 decoded
+    and quantize onto the exact 8-bit grid uint8 / 255.0 so Python raw fields and HTML5 3D Canvas studio decoded
     base64 fields have zero quantization discrepancy and satisfy 1 - M_ND >= 98.0%.
     """
     q = np.where(

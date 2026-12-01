@@ -1,9 +1,9 @@
 """
-toposnail.studio: Zero-Install 3D WebGL2 Organic Topology Optimization Workstation,
+toposnail.studio: Zero-Install HTML5 3D Canvas Organic Topology Optimization Workstation,
 Binary .STL / .OBJ CAD Exporter, and Synchronized 4-Quad Visual Studio (v0.2.0).
 
 Features:
-- Single-file dark-mode HTML5 + WebGL2 + TypedArray portable studio (< 2.0 MB active JS/WebGL arena).
+- Single-file dark-mode HTML5 3D Canvas (2D software Phong engine) + TypedArray portable studio (< 2.0 MB active JS arena).
 - Zero external network dependencies (100% offline, file:// compatible).
 - Live interactive 60-240 Hz erosion physics loop with real-time parameter tuning:
     * Volume Budget (V_budget: 10% - 60%)
@@ -39,7 +39,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 import numpy as np
 
-STUDIO_VERSION = "0.2.0"
+STUDIO_VERSION = "0.2.1"
 
 SCENARIO_DESCRIPTIONS: Dict[str, str] = {
     "01_cantilever_michell_truss": "01 Cantilever Michell Truss (Tip Shear, +/-45 deg Struts, 0% Checkerboards)",
@@ -645,7 +645,7 @@ def build_scenario_catalog() -> Dict[str, Any]:
 
 def generate_studio_html(scenario_catalog: Optional[Dict[str, Any]] = None) -> str:
     """
-    Generate single-file portable HTML5/WebGL2 studio.
+    Generate single-file portable HTML5 3D Canvas studio (2D software Phong renderer + TypedArrays).
     Adheres strictly to visual audit guardrails:
     - Injects TOPOSNAIL_FIELDS and window.TOPOSNAIL_OFFLINE_SCENARIOS directly into <script>.
     - Wraps window.history.replaceState in try/catch for file:// safety.
@@ -865,6 +865,7 @@ select:hover, button:hover {{
     min-width: 0;
     min-height: 0;
     display: block;
+    touch-action: none;
 }}
 .hud-overlay {{
     position: relative;
@@ -1109,6 +1110,45 @@ table.benchmark-table tr.active {{
     border-color: var(--accent-cyan);
     color: #22d3ee;
 }}
+@media (max-width: 900px) {{
+    body {{
+        overflow-y: auto;
+        height: auto;
+        min-height: 100vh;
+    }}
+    header {{
+        height: auto;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 8px 10px;
+    }}
+    .logo-group, .controls-header {{
+        flex-wrap: wrap;
+        gap: 6px;
+    }}
+    .toolbar {{
+        height: auto;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 6px 10px;
+    }}
+    .grid-container {{
+        height: auto;
+        max-height: none;
+        grid-template-columns: 1fr;
+        grid-template-rows: auto;
+        overflow: visible;
+    }}
+    .quad-panel {{
+        min-height: 360px;
+    }}
+    .hud-cards {{
+        grid-template-columns: repeat(2, 1fr);
+    }}
+    .action-row {{
+        flex-wrap: wrap;
+    }}
+}}
 .quad-panel.maximized {{
     position: fixed;
     top: 90px;
@@ -1328,6 +1368,7 @@ table.benchmark-table tr.active {{
                 <button type="button" class="btn-primary" id="btnExportSTL" onclick="exportBinarySTL()">+ EXPORT BINARY .STL (3D PRINT)</button>
                 <button type="button" id="btnExportOBJ" onclick="exportWavefrontOBJ()">+ EXPORT .OBJ (VERTEX COLORS)</button>
                 <button type="button" id="btnExportJSON" onclick="exportTelemetryJSON()">+ EXPORT TELEMETRY .JSON</button>
+                <button type="button" id="btnExportHeader" onclick="exportCHeaderABI()" title="Download ANSI C99/C11/C++17 FFI header matching rust/toposnail_rs/include/toposnail.h">+ EXPORT C11 .H ABI</button>
             </div>
 
             <input type="file" id="fileInput" accept=".json,.stl,.obj" style="display:none" onchange="handleFileSelect(event)">
@@ -2595,60 +2636,133 @@ function setupCanvasEvents() {{
             resetCameraFit();
         }});
 
-        // Touch gesture support for 1-finger orbit and 2-finger pan/pinch-zoom
-        let touchStartDist = 0.0;
-        canvasA.addEventListener("touchstart", e => {{
-            if (e.touches.length === 1) {{
-                STATE.isDragging = true;
-                STATE.dragMode = "orbit";
-                STATE.lastMouseX = e.touches[0].clientX;
-                STATE.lastMouseY = e.touches[0].clientY;
-            }} else if (e.touches.length === 2) {{
-                STATE.isDragging = true;
-                STATE.dragMode = "pan";
-                STATE.lastMouseX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
-                STATE.lastMouseY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
-                touchStartDist = Math.hypot(
-                    e.touches[0].clientX - e.touches[1].clientX,
-                    e.touches[0].clientY - e.touches[1].clientY
-                );
-            }}
-        }}, {{ passive: true }});
+        // Unified Pointer Events touch/pen support (1-finger orbit + 2-finger pan/pinch-zoom)
+        // with legacy Touch Events fallback when PointerEvent is unavailable.
+        if (window.PointerEvent) {{
+            const activePointersA = new Map();
+            let pinchPrevDistA = 0.0;
+            let pinchPrevMidX = 0.0;
+            let pinchPrevMidY = 0.0;
 
-        canvasA.addEventListener("touchmove", e => {{
-            if (!STATE.isDragging) return;
-            if (e.touches.length === 1 && STATE.dragMode === "orbit") {{
-                const dx = e.touches[0].clientX - STATE.lastMouseX;
-                const dy = e.touches[0].clientY - STATE.lastMouseY;
-                const xSign = (STATE.scenarioId === "03_trabecular_femur_anisotropic_so6") ? -1.0 : 1.0;
-                STATE.camRotY -= xSign * dx * 0.01;
-                STATE.camYaw = STATE.camRotY;
-                STATE.camRotX = Math.max(-1.52, Math.min(1.52, STATE.camRotX + dy * 0.01));
-                STATE.lastMouseX = e.touches[0].clientX;
-                STATE.lastMouseY = e.touches[0].clientY;
-                renderQuadA();
-            }} else if (e.touches.length === 2) {{
-                const mx = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
-                const my = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
-                STATE.camPanX += (mx - STATE.lastMouseX) * 1.1;
-                STATE.camPanY += (my - STATE.lastMouseY) * 1.1;
-                STATE.lastMouseX = mx;
-                STATE.lastMouseY = my;
-                const dist = Math.hypot(
-                    e.touches[0].clientX - e.touches[1].clientX,
-                    e.touches[0].clientY - e.touches[1].clientY
-                );
-                if (touchStartDist > 10.0) {{
-                    STATE.camZoom = Math.max(0.35, Math.min(3.8, STATE.camZoom * (dist / touchStartDist)));
-                    touchStartDist = dist;
+            canvasA.addEventListener("pointerdown", e => {{
+                if (e.pointerType === "mouse") return;
+                e.preventDefault();
+                try {{ canvasA.setPointerCapture(e.pointerId); }} catch (_) {{}}
+                activePointersA.set(e.pointerId, {{ x: e.clientX, y: e.clientY }});
+                if (activePointersA.size === 1) {{
+                    STATE.isDragging = true;
+                    STATE.dragMode = "orbit";
+                    STATE.lastMouseX = e.clientX;
+                    STATE.lastMouseY = e.clientY;
+                }} else if (activePointersA.size === 2) {{
+                    const pts = Array.from(activePointersA.values());
+                    pinchPrevMidX = (pts[0].x + pts[1].x) * 0.5;
+                    pinchPrevMidY = (pts[0].y + pts[1].y) * 0.5;
+                    pinchPrevDistA = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+                    STATE.dragMode = "pinch";
                 }}
-                renderQuadA();
-            }}
-        }}, {{ passive: true }});
+            }});
 
-        canvasA.addEventListener("touchend", () => {{
-            STATE.isDragging = false;
-        }});
+            canvasA.addEventListener("pointermove", e => {{
+                if (e.pointerType === "mouse" || !activePointersA.has(e.pointerId)) return;
+                e.preventDefault();
+                activePointersA.set(e.pointerId, {{ x: e.clientX, y: e.clientY }});
+                if (activePointersA.size === 1 && STATE.dragMode === "orbit") {{
+                    const dx = e.clientX - STATE.lastMouseX;
+                    const dy = e.clientY - STATE.lastMouseY;
+                    const xSign = (STATE.scenarioId === "03_trabecular_femur_anisotropic_so6") ? -1.0 : 1.0;
+                    STATE.camRotY -= xSign * dx * 0.01;
+                    STATE.camYaw = STATE.camRotY;
+                    STATE.camRotX = Math.max(-1.52, Math.min(1.52, STATE.camRotX + dy * 0.01));
+                    STATE.lastMouseX = e.clientX;
+                    STATE.lastMouseY = e.clientY;
+                    renderQuadA();
+                }} else if (activePointersA.size >= 2) {{
+                    const pts = Array.from(activePointersA.values());
+                    const mx = (pts[0].x + pts[1].x) * 0.5;
+                    const my = (pts[0].y + pts[1].y) * 0.5;
+                    STATE.camPanX += (mx - pinchPrevMidX) * 1.1;
+                    STATE.camPanY += (my - pinchPrevMidY) * 1.1;
+                    pinchPrevMidX = mx;
+                    pinchPrevMidY = my;
+                    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+                    if (pinchPrevDistA > 10.0 && dist > 10.0) {{
+                        STATE.camZoom = Math.max(0.35, Math.min(3.8, STATE.camZoom * (dist / pinchPrevDistA)));
+                    }}
+                    pinchPrevDistA = dist;
+                    renderQuadA();
+                }}
+            }});
+
+            const endPointerA = e => {{
+                if (e.pointerType === "mouse") return;
+                activePointersA.delete(e.pointerId);
+                if (activePointersA.size === 0) {{
+                    STATE.isDragging = false;
+                    pinchPrevDistA = 0.0;
+                }} else if (activePointersA.size === 1) {{
+                    const [pt] = activePointersA.values();
+                    STATE.dragMode = "orbit";
+                    STATE.lastMouseX = pt.x;
+                    STATE.lastMouseY = pt.y;
+                    pinchPrevDistA = 0.0;
+                }}
+            }};
+            canvasA.addEventListener("pointerup", endPointerA);
+            canvasA.addEventListener("pointercancel", endPointerA);
+        }} else {{
+            let touchStartDist = 0.0;
+            canvasA.addEventListener("touchstart", e => {{
+                if (e.touches.length === 1) {{
+                    STATE.isDragging = true;
+                    STATE.dragMode = "orbit";
+                    STATE.lastMouseX = e.touches[0].clientX;
+                    STATE.lastMouseY = e.touches[0].clientY;
+                }} else if (e.touches.length === 2) {{
+                    STATE.isDragging = true;
+                    STATE.dragMode = "pan";
+                    STATE.lastMouseX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+                    STATE.lastMouseY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+                    touchStartDist = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                }}
+            }}, {{ passive: true }});
+            canvasA.addEventListener("touchmove", e => {{
+                if (!STATE.isDragging) return;
+                if (e.touches.length === 1 && STATE.dragMode === "orbit") {{
+                    const dx = e.touches[0].clientX - STATE.lastMouseX;
+                    const dy = e.touches[0].clientY - STATE.lastMouseY;
+                    const xSign = (STATE.scenarioId === "03_trabecular_femur_anisotropic_so6") ? -1.0 : 1.0;
+                    STATE.camRotY -= xSign * dx * 0.01;
+                    STATE.camYaw = STATE.camRotY;
+                    STATE.camRotX = Math.max(-1.52, Math.min(1.52, STATE.camRotX + dy * 0.01));
+                    STATE.lastMouseX = e.touches[0].clientX;
+                    STATE.lastMouseY = e.touches[0].clientY;
+                    renderQuadA();
+                }} else if (e.touches.length === 2) {{
+                    const mx = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+                    const my = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+                    STATE.camPanX += (mx - STATE.lastMouseX) * 1.1;
+                    STATE.camPanY += (my - STATE.lastMouseY) * 1.1;
+                    STATE.lastMouseX = mx;
+                    STATE.lastMouseY = my;
+                    const dist = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                    if (touchStartDist > 10.0) {{
+                        STATE.camZoom = Math.max(0.35, Math.min(3.8, STATE.camZoom * (dist / touchStartDist)));
+                        touchStartDist = dist;
+                    }}
+                    renderQuadA();
+                }}
+            }}, {{ passive: true }});
+            canvasA.addEventListener("touchend", () => {{
+                STATE.isDragging = false;
+            }});
+        }}
 
         window.addEventListener("mousemove", e => {{
             if (STATE.isDragging) {{
@@ -2764,7 +2878,8 @@ function setupCanvasEvents() {{
     // Keyboard shortcuts for CAD views, rendering modes, maximize, and erosion playback
     window.addEventListener("keydown", e => {{
         if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA")) return;
-        if (e.key === "1") setCameraPreset("iso");
+        if (e.key === " ") {{ e.preventDefault(); toggleErosionLoop(); }}
+        else if (e.key === "1") setCameraPreset("iso");
         else if (e.key === "2") setCameraPreset("front");
         else if (e.key === "3") setCameraPreset("right");
         else if (e.key === "4") setCameraPreset("top");
@@ -5267,7 +5382,7 @@ function exportBinarySTL() {{
     const buffer = new ArrayBuffer(bufferSize);
     const view = new DataView(buffer);
 
-    const header = "TopoSnail v0.2.0 Binary STL Mesh - CC0-1.0 Public Domain";
+    const header = "TopoSnail v0.2.1 Binary STL Mesh - CC0-1.0 Public Domain";
     for (let i = 0; i < 80; i++) {{
         view.setUint8(i, i < header.length ? header.charCodeAt(i) : 32);
     }}
@@ -5329,7 +5444,7 @@ function exportWavefrontOBJ() {{
     const scen = getActiveScenario();
     if (!scen || !scen.mesh || !scen.mesh.faces) return;
     const mesh = scen.mesh;
-    const lines = ["# TopoSnail v0.2.0 Wavefront OBJ Export", "# CC0-1.0 Public Domain"];
+    const lines = ["# TopoSnail v0.2.1 Wavefront OBJ Export", "# CC0-1.0 Public Domain"];
 
     for (let i = 0; i < mesh.vertices.length; i++) {{
         const v = mesh.vertices[i];
@@ -5373,6 +5488,91 @@ function exportTelemetryJSON() {{
     const a = document.createElement("a");
     a.href = url;
     a.download = `toposnail_${{STATE.scenarioId}}_telemetry.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}}
+
+function exportCHeaderABI() {{
+    STATE.lastExportedFormat = "H";
+    flashExportButton("btnExportHeader", "✓ EXPORTED .H!", "+ EXPORT C11 .H ABI");
+    const hdr = [
+        "/* toposnail.h — ANSI C99/C11/C++17 FFI Header (matches rust/toposnail_rs/include/toposnail.h) */",
+        "#ifndef TOPOSNAIL_H",
+        "#define TOPOSNAIL_H",
+        "#include <stddef.h>",
+        "#include <stdint.h>",
+        "#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L",
+        "#  define TOPOSNAIL_ALIGN64 _Alignas(64)",
+        "#elif defined(__cplusplus) && __cplusplus >= 201103L",
+        "#  define TOPOSNAIL_ALIGN64 alignas(64)",
+        "#elif defined(__GNUC__) || defined(__clang__)",
+        "#  define TOPOSNAIL_ALIGN64 __attribute__((aligned(64)))",
+        "#elif defined(_MSC_VER)",
+        "#  define TOPOSNAIL_ALIGN64 __declspec(align(64))",
+        "#else",
+        "#  define TOPOSNAIL_ALIGN64",
+        "#endif",
+        "#define TOPOSNAIL_MAX_GRID_Z 32u",
+        "#define TOPOSNAIL_MAX_GRID_Y 24u",
+        "#define TOPOSNAIL_MAX_GRID_X 24u",
+        "#define TOPOSNAIL_TOTAL_VOXELS 18432u",
+        "#define TOPOSNAIL_NODAL_PAD_FLOATS 61888u",
+        "#define TOPOSNAIL_ANGLES_FLOATS 55296u",
+        "#define TOPOSNAIL_RING_FLOATS 73728u",
+        "#define TOPOSNAIL_CASCADE_DIM 8u",
+        "#define TOPOSNAIL_RECURRENT_WEIGHTS_DIM 64u",
+        "#define TOPOSNAIL_ARENA_SIZE_BYTES 1472448u",
+        "typedef struct TOPOSNAIL_ALIGN64 TopoStateArena {{",
+        "    float rho[TOPOSNAIL_TOTAL_VOXELS];",
+        "    float u_strain[TOPOSNAIL_TOTAL_VOXELS];",
+        "    float sigma_vm[TOPOSNAIL_TOTAL_VOXELS];",
+        "    float salience_map[TOPOSNAIL_TOTAL_VOXELS];",
+        "    float sensitivity[TOPOSNAIL_TOTAL_VOXELS];",
+        "    float principal_angles[TOPOSNAIL_ANGLES_FLOATS];",
+        "    float ring_buffer[TOPOSNAIL_RING_FLOATS];",
+        "    float disp_nodal[TOPOSNAIL_NODAL_PAD_FLOATS];",
+        "    float force_nodal[TOPOSNAIL_NODAL_PAD_FLOATS];",
+        "    uint8_t m_clock[TOPOSNAIL_TOTAL_VOXELS];",
+        "    uint8_t m_koz[TOPOSNAIL_TOTAL_VOXELS];",
+        "    uint8_t m_washout[TOPOSNAIL_TOTAL_VOXELS];",
+        "    uint8_t m_solid[TOPOSNAIL_TOTAL_VOXELS];",
+        "    uint8_t m_fixed[TOPOSNAIL_TOTAL_VOXELS];",
+        "    float cascade_registers[TOPOSNAIL_CASCADE_DIM];",
+        "    float recurrent_weights[TOPOSNAIL_RECURRENT_WEIGHTS_DIM];",
+        "    uint32_t grid_z, grid_y, grid_x, total_voxels, total_nodes, ring_head, ring_count, iteration;",
+        "    float vol_fraction, compliance, equilibrium_residual, mad_floor, so6_ortho_error, cascade_radial_drift;",
+        "    uint32_t morse_strut_count, checkerboard_count;",
+        "    uint8_t _padding[96];",
+        "}} TopoStateArena;",
+        "#ifdef __cplusplus",
+        'extern "C" {{',
+        "#endif",
+        "TopoStateArena *toposnail_arena_new(void);",
+        "void toposnail_arena_free(TopoStateArena *arena);",
+        "int32_t toposnail_arena_reset(TopoStateArena *arena, uint32_t grid_z, uint32_t grid_y, uint32_t grid_x, float init_vol);",
+        "size_t toposnail_get_arena_size_bytes(void);",
+        "float compute_spatial_mad_floor_256_c(const float *salience, const uint8_t *clock_mask, size_t total_vox);",
+        "int32_t so6_rotate_stiffness_f32(const float *r3, const float *c_vti, float *c_rot_out, float *ortho_err_out);",
+        "int32_t so6_rotate_stiffness_f64(const double *r3, const double *c_vti, double *c_rot_out, double *ortho_err_out);",
+        "float skew_symmetric_triad_operator_f32(const float *u, const float *v, const float *w, int32_t dim, float *out);",
+        "int32_t skew_symmetric_triad_cascade_step_f32(const float *u, const float *v_in, const float *w, int32_t k_steps, float gamma, float *v_out, float *radial_drift_out);",
+        "int32_t ebe_anisotropic_strain_and_so6_rotor_f32(const float *rho, const float *disp_nodal, const float *principal_angles, const float *c_base, int32_t gz, int32_t gy, int32_t gx, float *u_strain_out, float *sigma_vm_out, float *force_nodal_out, float *ortho_err_out);",
+        "int32_t beltrami_morse_checkerboard_shield_f32(const float *u_strain, const float *load_dir, const uint8_t *m_clock, const uint8_t *m_koz, const uint8_t *m_washout, int32_t gz, int32_t gy, int32_t gx, float *salience_out, float *mad_floor_out, uint8_t *cb_mask_out);",
+        "int32_t measure_preserving_donor_prune_and_triad_f32(const float *rho_in, const float *u_strain, const float *salience, float mad_floor, const uint8_t *m_solid, const uint8_t *m_koz, int32_t gz, int32_t gy, int32_t gx, float vol_target, float simp_penalty, float *rho_out, float *actual_vol_out, float *binary_crispness_out);",
+        "float toposnail_step_iter(TopoStateArena *arena, float vol_target, float simp_penalty, float filter_radius, float dt);",
+        "#ifdef __cplusplus",
+        "}}",
+        "#endif",
+        "#endif /* TOPOSNAIL_H */",
+        ""
+    ].join("\\n");
+    const blob = new Blob([hdr], {{ type: "text/plain;charset=utf-8" }});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "toposnail.h";
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

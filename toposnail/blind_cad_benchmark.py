@@ -4428,6 +4428,16 @@ def run_4solver_blind_cad_comparison(
 # 5. End-to-End Part & Corpus Benchmark Runners + Visual Audit Sheet Generator
 # =============================================================================
 
+def _repo_relative_posix_path(path_value: Union[str, Path]) -> str:
+    """Normalizes a path to a portable repo-relative POSIX path without leaking host home dirs."""
+    repo_root = Path(__file__).resolve().parent.parent
+    p = Path(path_value)
+    try:
+        return p.resolve().relative_to(repo_root).as_posix()
+    except ValueError:
+        return p.as_posix()
+
+
 @dataclass
 class BlindCADPartBenchmarkResult:
     """Complete benchmark result for a single blind CAD part."""
@@ -4444,7 +4454,7 @@ class BlindCADPartBenchmarkResult:
     def to_summary_dict(self) -> Dict[str, Any]:
         return {
             "part_id": self.part_id,
-            "file_path": self.file_path,
+            "file_path": _repo_relative_posix_path(self.file_path),
             "file_format": self.file_format,
             "elapsed_sec": float(round(self.elapsed_sec, 3)),
             "input_mesh_stats": {
@@ -4775,12 +4785,12 @@ def run_blind_cad_corpus_benchmark(
 
     if audit_png_path is not None:
         png_out = generate_blind_cad_audit_sheet(part_results, output_path=audit_png_path)
-        summary["audit_sheet_png"] = str(png_out.resolve())
+        summary["audit_sheet_png"] = _repo_relative_posix_path(png_out)
 
     if summary_json_path is not None:
         json_out = Path(summary_json_path)
         json_out.parent.mkdir(parents=True, exist_ok=True)
         json_out.write_text(json.dumps(summary, indent=2), encoding="utf-8")
-        summary["summary_json"] = str(json_out.resolve())
+        summary["summary_json"] = _repo_relative_posix_path(json_out)
 
     return summary

@@ -17,20 +17,47 @@
 
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![allow(dead_code)]
-#![allow(unused_unsafe)]
-#![allow(unused_mut)]
 
-#[cfg(all(not(feature = "std"), not(test)))]
+#[cfg(all(
+    not(feature = "std"),
+    not(test),
+    not(feature = "external-panic-handler")
+))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
-    loop {}
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        core::arch::asm!("ud2", options(noreturn, nostack, nomem));
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        core::arch::asm!("brk #1", options(noreturn, nostack, nomem));
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        core::arch::wasm32::unreachable();
+    }
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    )))]
+    loop {
+        core::hint::spin_loop();
+    }
 }
 
-#[cfg(all(not(feature = "std"), not(test), not(windows), not(target_arch = "wasm32")))]
-#[no_mangle]
-pub extern "C" fn rust_eh_personality() {}
+#[cfg(all(
+    not(feature = "std"),
+    not(test),
+    not(feature = "external-panic-handler"),
+    not(windows),
+    not(target_arch = "wasm32")
+))]
+#[export_name = "rust_eh_personality"]
+pub extern "C" fn toposnail_eh_personality() {}
 
-#[cfg(all(not(feature = "std"), not(test), target_os = "macos"))]
+#[cfg(all(not(feature = "std"), not(test), target_vendor = "apple"))]
 #[link(name = "System")]
 extern "C" {}
 
@@ -103,6 +130,9 @@ pub struct TopoStateArena {
     pub _padding: [u8; 96],                       // 96 bytes (pads to 1,472,448 bytes)
 }
 
+const _: () = assert!(core::mem::size_of::<TopoStateArena>() == 1_472_448);
+const _: () = assert!(core::mem::align_of::<TopoStateArena>() == 64);
+
 impl TopoStateArena {
     pub const fn new_const() -> Self {
         Self {
@@ -152,7 +182,11 @@ impl TopoStateArena {
         let vox = gz * gy * gx;
         self.total_voxels = vox;
         self.total_nodes = (gz + 1) * (gy + 1) * (gx + 1);
-        let v_init = if init_vol <= 0.0 || init_vol > 1.0 { 0.25f32 } else { init_vol };
+        let v_init = if !init_vol.is_finite() || init_vol <= 0.0 || init_vol > 1.0 {
+            0.25f32
+        } else {
+            init_vol
+        };
         self.vol_fraction = v_init;
 
         for i in 0..vox as usize {
@@ -167,16 +201,12 @@ impl TopoStateArena {
             self.m_solid[i] = 0;
             self.m_fixed[i] = 0;
         }
-        for i in 0..(vox as usize * 3) {
-            self.principal_angles[i] = 0.0;
-        }
+        self.principal_angles[..(vox as usize * 3)].fill(0.0);
         for i in 0..(self.total_nodes as usize * 3) {
             self.disp_nodal[i] = 0.0;
             self.force_nodal[i] = 0.0;
         }
-        for i in 0..CASCADE_DIM {
-            self.cascade_registers[i] = 0.35355339f32;
-        }
+        self.cascade_registers.fill(0.35355339f32);
         self.ring_head = 0;
         self.ring_count = 0;
         self.iteration = 0;
@@ -262,7 +292,7 @@ pub fn fast_sqrt(x: f32) -> f32 {
         vgetq_lane_f32::<0>(vsqrtq_f32(vdupq_n_f32(x)))
     }
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-    unsafe {
+    {
         use core::arch::wasm32::*;
         f32x4_extract_lane::<0>(f32x4_sqrt(f32x4_splat(x)))
     }
@@ -295,7 +325,7 @@ pub fn fast_sqrt_f64(x: f64) -> f64 {
         vgetq_lane_f64::<0>(vsqrtq_f64(vdupq_n_f64(x)))
     }
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-    unsafe {
+    {
         use core::arch::wasm32::*;
         f64x2_extract_lane::<0>(f64x2_sqrt(f64x2_splat(x)))
     }
@@ -424,6 +454,127 @@ fn ulp_add(f: f32, delta: i32) -> f32 {
     } else {
         f32::from_bits(((-new_signed) as u32) | 0x8000_0000)
     }
+}
+
+/// Quad-SIMD slice sum for compliance accumulation (`AVX2+FMA`, `SSE2`, `NEON`, `wasm32 simd128`, scalar).
+#[inline]
+pub fn sum_f32_simd(slice: &[f32]) -> f32 {
+    let n = slice.len();
+    if n == 0 {
+        return 0.0;
+    }
+
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma"))]
+    unsafe {
+        use core::arch::x86_64::*;
+        let mut acc = _mm256_setzero_ps();
+        let mut i = 0usize;
+        while i + 8 <= n {
+            acc = _mm256_add_ps(acc, _mm256_loadu_ps(slice.as_ptr().add(i)));
+            i += 8;
+        }
+        let mut tmp = [0.0f32; 8];
+        _mm256_storeu_ps(tmp.as_mut_ptr(), acc);
+        let mut sum =
+            (tmp[0] + tmp[1]) + (tmp[2] + tmp[3]) + (tmp[4] + tmp[5]) + (tmp[6] + tmp[7]);
+        while i < n {
+            sum += slice[i];
+            i += 1;
+        }
+        sum
+    }
+
+    #[cfg(all(
+        target_arch = "x86_64",
+        not(all(target_feature = "avx2", target_feature = "fma"))
+    ))]
+    unsafe {
+        use core::arch::x86_64::*;
+        let mut acc = _mm_setzero_ps();
+        let mut i = 0usize;
+        while i + 4 <= n {
+            acc = _mm_add_ps(acc, _mm_loadu_ps(slice.as_ptr().add(i)));
+            i += 4;
+        }
+        let mut tmp = [0.0f32; 4];
+        _mm_storeu_ps(tmp.as_mut_ptr(), acc);
+        let mut sum = (tmp[0] + tmp[1]) + (tmp[2] + tmp[3]);
+        while i < n {
+            sum += slice[i];
+            i += 1;
+        }
+        sum
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use core::arch::aarch64::*;
+        let mut acc = vdupq_n_f32(0.0);
+        let mut i = 0usize;
+        while i + 4 <= n {
+            acc = vaddq_f32(acc, vld1q_f32(slice.as_ptr().add(i)));
+            i += 4;
+        }
+        let mut sum = vaddvq_f32(acc);
+        while i < n {
+            sum += slice[i];
+            i += 1;
+        }
+        sum
+    }
+
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    unsafe {
+        use core::arch::wasm32::*;
+        let mut acc = f32x4_splat(0.0);
+        let mut i = 0usize;
+        while i + 4 <= n {
+            acc = f32x4_add(acc, v128_load(slice.as_ptr().add(i) as *const v128));
+            i += 4;
+        }
+        let mut sum = f32x4_extract_lane::<0>(acc)
+            + f32x4_extract_lane::<1>(acc)
+            + f32x4_extract_lane::<2>(acc)
+            + f32x4_extract_lane::<3>(acc);
+        while i < n {
+            sum += slice[i];
+            i += 1;
+        }
+        sum
+    }
+
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    )))]
+    {
+        let mut sum = 0.0f32;
+        for &v in slice {
+            sum += v;
+        }
+        sum
+    }
+}
+
+#[inline(always)]
+fn is_aligned_non_null<T>(ptr: *const T) -> bool {
+    !ptr.is_null() && (ptr as usize).is_multiple_of(core::mem::align_of::<T>())
+}
+
+#[inline(always)]
+fn checked_grid_voxels(grid_z: i32, grid_y: i32, grid_x: i32) -> Option<(usize, usize, usize, usize)> {
+    if grid_z <= 0 || grid_y <= 0 || grid_x <= 0 {
+        return None;
+    }
+    let gz = grid_z as usize;
+    let gy = grid_y as usize;
+    let gx = grid_x as usize;
+    let total = gz.checked_mul(gy)?.checked_mul(gx)?;
+    if total == 0 || total > (isize::MAX as usize) / core::mem::size_of::<f32>() {
+        return None;
+    }
+    Some((gz, gy, gx, total))
 }
 
 // --- SO(6) Kelvin-Mandel Rotor & Stiffness Rotation (Theorem 2.7) ---
@@ -567,18 +718,18 @@ pub unsafe fn compute_spatial_mad_floor_256(
     clock_mask: *const u8,
     total_voxels: usize,
 ) -> f32 {
-    if salience.is_null() || total_voxels == 0 {
+    if !is_aligned_non_null(salience) || total_voxels == 0 {
         return 0.0;
     }
     let mut samples = [0.0f32; 256];
     for (idx, sample) in samples.iter_mut().enumerate() {
         let p_idx = (idx * 64) % total_voxels;
-        let s = if !clock_mask.is_null() && unsafe { *clock_mask.add(p_idx) } != 0 {
+        let raw_s = if !clock_mask.is_null() && *clock_mask.add(p_idx) != 0 {
             0.0
         } else {
-            unsafe { *salience.add(p_idx) }
+            *salience.add(p_idx)
         };
-        *sample = s;
+        *sample = if raw_s.is_finite() { raw_s } else { 0.0 };
     }
     sort_256(&mut samples);
     let med_val = 0.5f32 * (samples[127] + samples[128]);
@@ -775,10 +926,18 @@ pub unsafe extern "C" fn toposnail_arena_new() -> *mut TopoStateArena {
 #[no_mangle]
 pub unsafe extern "C" fn toposnail_arena_free(_arena: *mut TopoStateArena) {}
 
+#[inline(always)]
+unsafe fn arena_as_mut<'a>(arena: *mut TopoStateArena) -> Option<&'a mut TopoStateArena> {
+    if !is_aligned_non_null(arena) {
+        return None;
+    }
+    Some(&mut *arena)
+}
+
 /// Resets arena state and dimensions.
 ///
 /// # Safety
-/// If non-null, `arena` must point to a valid, writable `TopoStateArena`.
+/// If non-null, `arena` must point to a valid, 64-byte aligned, writable `TopoStateArena`.
 #[no_mangle]
 pub unsafe extern "C" fn toposnail_arena_reset(
     arena: *mut TopoStateArena,
@@ -787,10 +946,10 @@ pub unsafe extern "C" fn toposnail_arena_reset(
     grid_x: u32,
     init_vol: f32,
 ) -> i32 {
-    if arena.is_null() {
-        return -1;
-    }
-    let a = &mut *arena;
+    let a = match arena_as_mut(arena) {
+        Some(ptr) => ptr,
+        None => return -1,
+    };
     a.reset(grid_z, grid_y, grid_x, init_vol);
     0
 }
@@ -829,16 +988,30 @@ pub unsafe extern "C" fn so6_rotate_stiffness_f32(
     c_rot_out: *mut f32,
     ortho_err_out: *mut f32,
 ) -> i32 {
-    if r3_in.is_null() || c_vti_in.is_null() || c_rot_out.is_null() {
+    if !is_aligned_non_null(r3_in)
+        || !is_aligned_non_null(c_vti_in)
+        || !is_aligned_non_null(c_rot_out)
+    {
+        return -1;
+    }
+    if !ortho_err_out.is_null() && !is_aligned_non_null(ortho_err_out) {
         return -1;
     }
     let mut r3 = [0.0f32; 9];
     for (i, val) in r3.iter_mut().enumerate() {
-        *val = *r3_in.add(i);
+        let v = *r3_in.add(i);
+        if !v.is_finite() {
+            return -1;
+        }
+        *val = v;
     }
     let mut c_vti = [0.0f32; 36];
     for (i, val) in c_vti.iter_mut().enumerate() {
-        *val = *c_vti_in.add(i);
+        let v = *c_vti_in.add(i);
+        if !v.is_finite() {
+            return -1;
+        }
+        *val = v;
     }
     let mut m6 = [0.0f32; 36];
     build_so6_kelvin_rotor(&r3, &mut m6);
@@ -866,19 +1039,29 @@ pub unsafe extern "C" fn skew_symmetric_triad_operator_f32(
     dim: i32,
     out: *mut f32,
 ) -> f32 {
-    if u.is_null() || v.is_null() || out.is_null() || dim <= 0 {
+    if !is_aligned_non_null(u) || !is_aligned_non_null(v) || !is_aligned_non_null(out) || dim <= 0 {
+        return 0.0;
+    }
+    if !w.is_null() && !is_aligned_non_null(w) {
         return 0.0;
     }
     let d = (dim as usize).min(CASCADE_DIM);
+    let mut u_loc = [0.0f32; CASCADE_DIM];
+    let mut v_loc = [0.0f32; CASCADE_DIM];
+    for i in 0..d {
+        u_loc[i] = *u.add(i);
+        v_loc[i] = *v.add(i);
+        if !u_loc[i].is_finite() || !v_loc[i].is_finite() {
+            return 0.0;
+        }
+    }
     let mut b_uv = [0.0f32; CASCADE_DIM];
 
     if !w.is_null() {
         for (k, b_val) in b_uv.iter_mut().enumerate().take(d) {
             let mut sum_k = 0.0f32;
-            for i in 0..d {
-                let ui = *u.add(i);
-                for j in 0..d {
-                    let vj = *v.add(j);
+            for (i, &ui) in u_loc.iter().enumerate().take(d) {
+                for (j, &vj) in v_loc.iter().enumerate().take(d) {
                     let w_ijk = *w.add(i * (d * d) + j * d + k);
                     let w_ikj = *w.add(i * (d * d) + k * d + j);
                     sum_k += ui * vj * (w_ijk - w_ikj);
@@ -891,7 +1074,7 @@ pub unsafe extern "C" fn skew_symmetric_triad_operator_f32(
         for (k, b_val) in b_uv.iter_mut().enumerate().take(d) {
             let j1 = (k + 1) % d;
             let j2 = (k + d - 1) % d;
-            let val = *u.add(k) * (*v.add(j1) - *v.add(j2));
+            let val = u_loc[k] * (v_loc[j1] - v_loc[j2]);
             *b_val = val;
             *out.add(k) = val;
         }
@@ -900,7 +1083,7 @@ pub unsafe extern "C" fn skew_symmetric_triad_operator_f32(
     // Return inner product <v, B_W(u, v)> (must be <= 1.0e-8 for Theorem 2.3 tangent orthogonality)
     let mut inner = 0.0f32;
     for (k, &b_val) in b_uv.iter().enumerate().take(d) {
-        inner += *v.add(k) * b_val;
+        inner += v_loc[k] * b_val;
     }
     inner
 }
@@ -921,7 +1104,16 @@ pub unsafe extern "C" fn skew_symmetric_triad_cascade_step_f32(
     v_out: *mut f32,
     radial_drift_out: *mut f32,
 ) -> i32 {
-    if u.is_null() || v_in.is_null() || v_out.is_null() {
+    if !is_aligned_non_null(u)
+        || !is_aligned_non_null(v_in)
+        || !is_aligned_non_null(v_out)
+        || !gamma.is_finite()
+    {
+        return -1;
+    }
+    if (!w_rec.is_null() && !is_aligned_non_null(w_rec))
+        || (!radial_drift_out.is_null() && !is_aligned_non_null(radial_drift_out))
+    {
         return -1;
     }
     let steps = match k_steps {
@@ -933,8 +1125,13 @@ pub unsafe extern "C" fn skew_symmetric_triad_cascade_step_f32(
     let mut v = [0.0f32; CASCADE_DIM];
     let mut u_vec = [0.0f32; CASCADE_DIM];
     for (i, (vi, ui)) in v.iter_mut().zip(u_vec.iter_mut()).enumerate() {
-        *vi = *v_in.add(i);
-        *ui = *u.add(i);
+        let vv = *v_in.add(i);
+        let uu = *u.add(i);
+        if !vv.is_finite() || !uu.is_finite() {
+            return -1;
+        }
+        *vi = vv;
+        *ui = uu;
     }
 
     let target_sq = eval_norm_sq(&v);
@@ -1049,13 +1246,31 @@ pub unsafe extern "C" fn ebe_anisotropic_strain_and_so6_rotor_f32(
     force_nodal_out: *mut f32,
     so6_ortho_err_out: *mut f32,
 ) -> i32 {
-    if rho.is_null() || disp_nodal.is_null() || u_strain_out.is_null() {
+    if !is_aligned_non_null(rho)
+        || !is_aligned_non_null(disp_nodal)
+        || !is_aligned_non_null(u_strain_out)
+    {
         return -1;
     }
-    let gz = grid_z.max(1) as usize;
-    let gy = grid_y.max(1) as usize;
-    let gx = grid_x.max(1) as usize;
-    let _n_vox = gz * gy * gx;
+    if (!angles.is_null() && !is_aligned_non_null(angles))
+        || (!c_tti_base.is_null() && !is_aligned_non_null(c_tti_base))
+        || (!sigma_vm_out.is_null() && !is_aligned_non_null(sigma_vm_out))
+        || (!force_nodal_out.is_null() && !is_aligned_non_null(force_nodal_out))
+        || (!so6_ortho_err_out.is_null() && !is_aligned_non_null(so6_ortho_err_out))
+    {
+        return -1;
+    }
+    let (gz, gy, gx, _n_vox) = match checked_grid_voxels(grid_z, grid_y, grid_x) {
+        Some(dims) => dims,
+        None => return -1,
+    };
+    let total_nodes = match (gz + 1)
+        .checked_mul(gy + 1)
+        .and_then(|v| v.checked_mul(gx + 1))
+    {
+        Some(n) if n.checked_mul(3).is_some() => n,
+        _ => return -1,
+    };
 
     let base_c = if !c_tti_base.is_null() {
         let mut b = [0.0f32; 36];
@@ -1072,7 +1287,6 @@ pub unsafe extern "C" fn ebe_anisotropic_strain_and_so6_rotor_f32(
 
     // Reset forces if provided
     if !force_nodal_out.is_null() {
-        let total_nodes = (gz + 1) * (gy + 1) * (gx + 1);
         for i in 0..(total_nodes * 3) {
             *force_nodal_out.add(i) = 0.0;
         }
@@ -1353,12 +1567,21 @@ pub unsafe extern "C" fn so6_rotate_stiffness_f64(
     c_rot_out: *mut f64,
     ortho_err_out: *mut f64,
 ) -> i32 {
-    if r3_in.is_null() || c_rot_out.is_null() {
+    if !is_aligned_non_null(r3_in) || !is_aligned_non_null(c_rot_out) {
+        return -1;
+    }
+    if (!c_vti_in.is_null() && !is_aligned_non_null(c_vti_in))
+        || (!ortho_err_out.is_null() && !is_aligned_non_null(ortho_err_out))
+    {
         return -1;
     }
     let mut r3 = [0.0f64; 9];
     for (i, val) in r3.iter_mut().enumerate() {
-        *val = *r3_in.add(i);
+        let v = *r3_in.add(i);
+        if !v.is_finite() {
+            return -1;
+        }
+        *val = v;
     }
     let mut m6 = [0.0f64; 36];
     build_so6_kelvin_rotor_f64(&r3, &mut m6);
@@ -1366,7 +1589,11 @@ pub unsafe extern "C" fn so6_rotate_stiffness_f64(
     if !c_vti_in.is_null() {
         let mut c_vti = [0.0f64; 36];
         for (i, val) in c_vti.iter_mut().enumerate() {
-            *val = *c_vti_in.add(i);
+            let v = *c_vti_in.add(i);
+            if !v.is_finite() {
+                return -1;
+            }
+            *val = v;
         }
         let mut temp = [0.0f64; 36];
         for i in 0..6 {
@@ -1421,13 +1648,21 @@ pub unsafe extern "C" fn beltrami_morse_checkerboard_shield_f32(
     mad_floor_out: *mut f32,
     checkerboard_mask_out: *mut u8,
 ) -> i32 {
-    if u_strain.is_null() || salience_out.is_null() {
+    if !is_aligned_non_null(u_strain)
+        || !is_aligned_non_null(salience_out)
+        || core::ptr::eq(u_strain, salience_out as *const f32)
+    {
         return -1;
     }
-    let gz = grid_z.max(1) as usize;
-    let gy = grid_y.max(1) as usize;
-    let gx = grid_x.max(1) as usize;
-    let total_vox = gz * gy * gx;
+    if (!load_dir.is_null() && !is_aligned_non_null(load_dir))
+        || (!mad_floor_out.is_null() && !is_aligned_non_null(mad_floor_out))
+    {
+        return -1;
+    }
+    let (gz, gy, gx, total_vox) = match checked_grid_voxels(grid_z, grid_y, grid_x) {
+        Some(dims) => dims,
+        None => return -1,
+    };
 
     let (nx, ny, nz) = if !load_dir.is_null() {
         let x = *load_dir;
@@ -1633,13 +1868,28 @@ pub unsafe extern "C" fn measure_preserving_donor_prune_and_triad_f32(
     actual_vol_out: *mut f32,
     binary_crispness_out: *mut f32,
 ) -> i32 {
-    if rho_in.is_null() || rho_out.is_null() {
+    if !is_aligned_non_null(rho_in)
+        || !is_aligned_non_null(rho_out)
+        || !mad_floor.is_finite()
+        || !vol_target.is_finite()
+        || !simp_penalty.is_finite()
+    {
         return -1;
     }
-    let gz = grid_z.max(1) as usize;
-    let gy = grid_y.max(1) as usize;
-    let gx = grid_x.max(1) as usize;
-    let total_vox = gz * gy * gx;
+    if (!u_strain.is_null() && !is_aligned_non_null(u_strain))
+        || (!salience.is_null() && !is_aligned_non_null(salience))
+        || (!actual_vol_out.is_null() && !is_aligned_non_null(actual_vol_out))
+        || (!binary_crispness_out.is_null() && !is_aligned_non_null(binary_crispness_out))
+    {
+        return -1;
+    }
+    let (_gz, _gy, _gx, total_vox) = match checked_grid_voxels(grid_z, grid_y, grid_x) {
+        Some(dims) => dims,
+        None => return -1,
+    };
+    if total_vox > TOTAL_VOXELS {
+        return -2;
+    }
     let v_tgt = if vol_target <= 0.0 || vol_target > 1.0 { 0.25f32 } else { vol_target };
     let p = if simp_penalty <= 0.0 { SIMP_P } else { simp_penalty };
 
@@ -1826,15 +2076,33 @@ pub unsafe extern "C" fn toposnail_step_iter(
     let _filter_radius = core::hint::black_box(filter_radius);
     let _dt = core::hint::black_box(dt);
 
-    if arena.is_null() {
+    let a = match arena_as_mut(arena) {
+        Some(ptr) => ptr,
+        None => return -1.0,
+    };
+    if !vol_target.is_finite() || !simp_penalty.is_finite() {
         return -1.0;
     }
-    let a = &mut *arena;
 
-    let total_vox = a.total_voxels as usize;
-    let gz = a.grid_z as i32;
-    let gy = a.grid_y as i32;
-    let gx = a.grid_x as i32;
+    let gz_u = a.grid_z as usize;
+    let gy_u = a.grid_y as usize;
+    let gx_u = a.grid_x as usize;
+    if gz_u == 0
+        || gy_u == 0
+        || gx_u == 0
+        || gz_u > MAX_GRID_Z
+        || gy_u > MAX_GRID_Y
+        || gx_u > MAX_GRID_X
+    {
+        return -1.0;
+    }
+    let total_vox = gz_u * gy_u * gx_u;
+    if total_vox == 0 || total_vox > TOTAL_VOXELS {
+        return -1.0;
+    }
+    let gz = gz_u as i32;
+    let gy = gy_u as i32;
+    let gx = gx_u as i32;
 
     // 1. Fused EBE Strain Energy & SO(6) Rotor Evaluation
     let mut ortho_err = 0.0f32;
@@ -1897,13 +2165,31 @@ pub unsafe extern "C" fn toposnail_step_iter(
     a.vol_fraction = act_vol;
 
     // 4. SlowFastTriadCascade 16-step unroll on cascade registers
+    // NOTE: a.recurrent_weights holds 8x8 = 64 floats (not 512). Pass NULL for the
+    // cyclic tie-breaker when zeroed, or safely lift the 8x8 matrix into a 512-float
+    // stack tensor to guarantee zero out-of-bounds reads.
     let mut cascade_out = [0.0f32; CASCADE_DIM];
     let mut drift = 0.0f32;
     let u_cascade = [0.35355339f32; CASCADE_DIM];
+    let has_custom_weights = a.recurrent_weights.iter().any(|&w| w != 0.0 && w.is_finite());
+    let mut lifted_w = [0.0f32; CASCADE_DIM * CASCADE_DIM * CASCADE_DIM];
+    let w_ptr = if has_custom_weights {
+        for i in 0..CASCADE_DIM {
+            let base = i * 64;
+            for j in 0..CASCADE_DIM {
+                for k in 0..CASCADE_DIM {
+                    lifted_w[base + j * 8 + k] = a.recurrent_weights[j * 8 + k];
+                }
+            }
+        }
+        lifted_w.as_ptr()
+    } else {
+        core::ptr::null()
+    };
     skew_symmetric_triad_cascade_step_f32(
         u_cascade.as_ptr(),
         a.cascade_registers.as_ptr(),
-        a.recurrent_weights.as_ptr(),
+        w_ptr,
         16,
         0.05f32,
         cascade_out.as_mut_ptr(),
@@ -1912,11 +2198,8 @@ pub unsafe extern "C" fn toposnail_step_iter(
     a.cascade_registers[..CASCADE_DIM].copy_from_slice(&cascade_out[..CASCADE_DIM]);
     a.cascade_radial_drift = drift;
 
-    // 5. Compute Step Compliance
-    let mut total_comp = 0.0f32;
-    for &strain in a.u_strain.iter().take(total_vox) {
-        total_comp += strain;
-    }
+    // 5. Compute Step Compliance (Quad-SIMD sum)
+    let total_comp = sum_f32_simd(&a.u_strain[..total_vox]);
     a.compliance = total_comp;
     a.iteration += 1;
 
@@ -2018,7 +2301,7 @@ mod tests {
 
     #[test]
     fn test_spherical_cascade_drift() {
-        let mut v_in = [0.35355339f32; CASCADE_DIM];
+        let v_in = [0.35355339f32; CASCADE_DIM];
         let u = [0.35355339f32; CASCADE_DIM];
         let mut v_out = [0.0f32; CASCADE_DIM];
         let mut drift = -1.0f32;
@@ -2072,5 +2355,67 @@ mod tests {
         // Subnormal test
         let subnormal = f32::from_bits(0x0000_0100);
         assert!(fast_sqrt(subnormal) > 0.0);
+    }
+
+    #[test]
+    fn test_ffi_null_nan_bounds_and_simd_sum() {
+        let vals: [f32; 19] = core::array::from_fn(|i| (i as f32) * 0.5 + 0.25);
+        let expected: f32 = vals.iter().sum();
+        assert!((sum_f32_simd(&vals) - expected).abs() < 1e-5);
+
+        unsafe {
+            assert_eq!(toposnail_arena_reset(core::ptr::null_mut(), 8, 8, 8, 0.25), -1);
+            assert_eq!(toposnail_step_iter(core::ptr::null_mut(), 0.25, 3.0, 1.5, 1.0), -1.0);
+
+            let bad_r = [f32::NAN; 9];
+            let mut out_c = [0.0f32; 36];
+            assert_eq!(
+                so6_rotate_stiffness_f32(
+                    bad_r.as_ptr(),
+                    C_TTI_BASE_DEFAULT.as_ptr(),
+                    out_c.as_mut_ptr(),
+                    core::ptr::null_mut()
+                ),
+                -1
+            );
+
+            // Reject oversized voxel count > TOTAL_VOXELS in measure_preserving_donor_prune_and_triad_f32
+            let dummy = [0.25f32; 8];
+            let mut dummy_out = [0.0f32; 8];
+            assert_eq!(
+                measure_preserving_donor_prune_and_triad_f32(
+                    dummy.as_ptr(),
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    0.0,
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    64,
+                    64,
+                    64,
+                    0.25,
+                    3.0,
+                    dummy_out.as_mut_ptr(),
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut()
+                ),
+                -2
+            );
+
+            // Verify step_iter with non-zero recurrent_weights has zero OOB and zero radial drift
+            // Use a thread-isolated 64B-aligned zeroed allocation so parallel cargo tests never race on GLOBAL_ARENA.
+            let layout = std::alloc::Layout::new::<TopoStateArena>();
+            let arena = std::alloc::alloc_zeroed(layout) as *mut TopoStateArena;
+            assert!(!arena.is_null());
+            assert_eq!((arena as usize) % 64, 0);
+            toposnail_arena_reset(arena, 8, 8, 8, 0.25);
+            (*arena).recurrent_weights[1] = 0.25;
+            (*arena).recurrent_weights[8] = -0.25;
+            let comp = toposnail_step_iter(arena, 0.25, 3.0, 1.5, 1.0);
+            assert!(comp.is_finite() && comp >= 0.0);
+            assert_eq!((*arena).cascade_radial_drift, 0.0);
+            assert_eq!((*arena).iteration, 1);
+            std::alloc::dealloc(arena as *mut u8, layout);
+        }
     }
 }

@@ -1,11 +1,12 @@
 {
-  "schema_version": "1.0.0",
-  "verifier": "Broadcom BCM2712 Cortex-A76 Hardware Cache Verifier (scripts/verify_bcm2712_arena.py)",
-  "timestamp_utc": "2026-10-25T18:36:25Z",
-  "hardware_target": "Broadcom BCM2712 (Raspberry Pi 5)",
+  "schema_version": "1.1.0",
+  "verifier": "Broadcom BCM2712 Cortex-A76 Cache-Geometry Simulator & Allocator Auditor (scripts/verify_bcm2712_arena.py)",
+  "methodology": "50M-reference cache simulation against Broadcom BCM2712 geometry (not measured on physical Raspberry Pi 5 hardware)",
+  "timestamp_utc": "2026-12-01T06:07:13Z",
+  "hardware_target": "Broadcom BCM2712 (Raspberry Pi 5 \u2014 simulated geometry)",
   "cpu_core": "ARM Cortex-A76 (ARMv8.2-A)",
   "bcm2712_cache_geometry": {
-    "hardware_target": "Broadcom BCM2712 (Raspberry Pi 5)",
+    "hardware_target": "Broadcom BCM2712 (Raspberry Pi 5 \u2014 simulated geometry)",
     "cpu_core": "ARM Cortex-A76 (ARMv8.2-A)",
     "clock_mhz": 2400,
     "line_size_bytes": 64,
@@ -41,11 +42,12 @@
       "description": "3D Anisotropic TTI Topology Optimization, Michell Truss & #![no_std] Rust SIMD Optimizer",
       "arena_size_bytes": 1472448,
       "arena_size_kb": 1437.9375,
+      "arena_cache_lines": 23007,
       "arena_max_ceiling_bytes": 1572864,
       "arena_alignment_bytes": 64,
       "total_references": 50000000,
-      "simulation_wall_time_sec": 2.2428,
-      "throughput_refs_per_sec": 22293271.4,
+      "simulation_wall_time_sec": 3.2863,
+      "throughput_refs_per_sec": 15214894.9,
       "l1d": {
         "hits": 7136675,
         "misses": 42863325,
@@ -59,6 +61,8 @@
       "l3": {
         "hits": 24303555,
         "misses": 23007,
+        "compulsory_cold_lines": 23007,
+        "capacity_evictions": 0,
         "hit_rate_pct": 99.91
       },
       "lld_miss_rate_pct": 0.04601,
@@ -66,8 +70,11 @@
       "target_achieved": true,
       "allocator_static_audit": {
         "audited": true,
-        "target_binary": "toposnail_rs.dll",
-        "binary_size_bytes": 1558016,
+        "binary_format": "PE",
+        "target_binary": "rust/toposnail_rs/target/release/toposnail_rs.dll",
+        "binary_size_bytes": 1562624,
+        "compiled_arena_size_bytes": 1472448,
+        "arena_size_matches_spec": true,
         "heap_allocators_imported": [],
         "stepping_symbols_verified": [
           "toposnail_arena_new",
@@ -76,17 +83,18 @@
           "toposnail_get_arena_size_bytes",
           "compute_spatial_mad_floor_256_c",
           "so6_rotate_stiffness_f32",
+          "so6_rotate_stiffness_f64",
           "skew_symmetric_triad_operator_f32",
           "skew_symmetric_triad_cascade_step_f32",
           "ebe_anisotropic_strain_and_so6_rotor_f32",
-          "so6_rotate_stiffness_f64",
           "beltrami_morse_checkerboard_shield_f32",
           "measure_preserving_donor_prune_and_triad_f32",
           "toposnail_step_iter"
         ],
-        "stealth_symbols_verified": [],
+        "auxiliary_symbols_verified": [],
+        "missing_stepping_symbols": [],
         "dynamic_allocations_detected": 0,
-        "status": "PASS"
+        "status": "ZERO_DYNAMIC_ALLOCATIONS_VERIFIED"
       }
     }
   },
@@ -96,6 +104,7 @@
     "mean_lld_miss_rate_pct": 0.04601,
     "max_lld_miss_rate_pct": 0.04601,
     "target_threshold_pct": 0.05,
+    "capacity_evictions": 0,
     "all_cache_targets_passed": true,
     "all_allocator_audits_passed": true,
     "overall_verification_status": "PASS"

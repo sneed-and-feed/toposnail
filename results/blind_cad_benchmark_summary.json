@@ -63,7 +63,7 @@
   "parts": [
     {
       "part_id": "blind_01_asymmetric_l_bracket",
-      "file_path": "C:\\Users\\x\\Documents\\antigravity\\toposnail\\results\\blind_cad_inputs\\blind_01_asymmetric_l_bracket.stl",
+      "file_path": "results/blind_cad_inputs/blind_01_asymmetric_l_bracket.stl",
       "file_format": "STL",
       "elapsed_sec": 10.926,
       "input_mesh_stats": {
@@ -439,7 +439,7 @@
     },
     {
       "part_id": "blind_02_three_ear_bellcrank",
-      "file_path": "C:\\Users\\x\\Documents\\antigravity\\toposnail\\results\\blind_cad_inputs\\blind_02_three_ear_bellcrank.stl",
+      "file_path": "results/blind_cad_inputs/blind_02_three_ear_bellcrank.stl",
       "file_format": "STL",
       "elapsed_sec": 10.322,
       "input_mesh_stats": {
@@ -815,7 +815,7 @@
     },
     {
       "part_id": "blind_03_flanged_torque_arm",
-      "file_path": "C:\\Users\\x\\Documents\\antigravity\\toposnail\\results\\blind_cad_inputs\\blind_03_flanged_torque_arm.stl",
+      "file_path": "results/blind_cad_inputs/blind_03_flanged_torque_arm.stl",
       "file_format": "STL",
       "elapsed_sec": 9.62,
       "input_mesh_stats": {
@@ -1191,7 +1191,7 @@
     },
     {
       "part_id": "blind_04_twin_bore_pillow_block",
-      "file_path": "C:\\Users\\x\\Documents\\antigravity\\toposnail\\results\\blind_cad_inputs\\blind_04_twin_bore_pillow_block.stl",
+      "file_path": "results/blind_cad_inputs/blind_04_twin_bore_pillow_block.stl",
       "file_format": "STL",
       "elapsed_sec": 9.808,
       "input_mesh_stats": {
@@ -1567,7 +1567,7 @@
     },
     {
       "part_id": "blind_05_tri_mount_bulkhead_yoke",
-      "file_path": "C:\\Users\\x\\Documents\\antigravity\\toposnail\\results\\blind_cad_inputs\\blind_05_tri_mount_bulkhead_yoke.stl",
+      "file_path": "results/blind_cad_inputs/blind_05_tri_mount_bulkhead_yoke.stl",
       "file_format": "STL",
       "elapsed_sec": 10.872,
       "input_mesh_stats": {
@@ -1975,5 +1975,5 @@
       }
     }
   ],
-  "audit_sheet_png": "C:\\Users\\x\\Documents\\antigravity\\toposnail\\results\\audit_blind_cad_benchmark.png"
+  "audit_sheet_png": "results/audit_blind_cad_benchmark.png"
 }

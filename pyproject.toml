@@ -1,15 +1,31 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "toposnail"
-version = "0.2.0"
-description = "toposnail: Beltrami-Triad 3D Anisotropic Topology, Michell Truss & #![no_std] Rust SIMD Optimizer + 3D WebGL .STL Studio"
+version = "0.2.1"
+description = "toposnail: Beltrami-Triad 3D Anisotropic Topology, Michell Truss & #![no_std] Rust SIMD Optimizer + HTML5 3D Canvas .STL Studio"
 authors = [{ name = "Noah Cohen" }]
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "CC0-1.0" }
+license = "CC0-1.0"
+license-files = ["LICENSE*"]
+keywords = ["topology-optimization", "simp", "anisotropic", "no-std", "simd", "rust", "cad", "stl"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Manufacturing",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Physics",
+]
 dependencies = [
     "numpy>=1.24.0",
     "scipy>=1.10.0",
@@ -24,10 +40,14 @@ dev = [
 [project.urls]
 Homepage = "https://github.com/sneed-and-feed/toposnail"
 Repository = "https://github.com/sneed-and-feed/toposnail"
+Issues = "https://github.com/sneed-and-feed/toposnail/issues"
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["toposnail*"]
+
+[tool.setuptools.package-data]
+toposnail = ["py.typed", "*.dll", "*.so", "*.dylib"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

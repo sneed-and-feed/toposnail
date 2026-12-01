@@ -1,10 +1,15 @@
 [package]
 name = "toposnail_rs"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
+rust-version = "1.87"
 authors = ["Noah Cohen"]
-description = "Allocation-free #![no_std] Rust SIMD and WASM 3D anisotropic topology optimization kernel"
+description = "Allocation-free #![no_std] Rust Quad-SIMD and WASM 3D anisotropic topology optimization kernel"
+repository = "https://github.com/sneed-and-feed/toposnail"
+readme = "../../README.md"
 license = "CC0-1.0"
+keywords = ["no-std", "simd", "ffi", "topology-optimization", "wasm"]
+categories = ["no-std", "no-std::no-alloc", "science", "simulation", "mathematics"]
 
 [lib]
 crate-type = ["cdylib", "rlib", "staticlib"]
@@ -13,6 +18,7 @@ doctest = false
 [features]
 default = []
 std = []
+external-panic-handler = []
 
 [profile.dev]
 panic = "abort"
@@ -22,4 +28,3 @@ opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
-

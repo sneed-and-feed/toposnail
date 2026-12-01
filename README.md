@@ -1,13 +1,13 @@
-# TopoSnail: Beltrami-Triad 3D Anisotropic Topology, Michell Truss & `#![no_std]` Rust SIMD Optimizer (v0.2.0)
+# TopoSnail: Beltrami-Triad 3D Anisotropic Topology, Michell Truss & `#![no_std]` Rust SIMD Optimizer (v0.2.1)
 
-[![Version: v0.2.0](https://img.shields.io/badge/Version-v0.2.0-brightgreen.svg)](pyproject.toml)
+[![Version: v0.2.1](https://img.shields.io/badge/Version-v0.2.1-brightgreen.svg)](pyproject.toml)
 [![CI](https://github.com/sneed-and-feed/toposnail/actions/workflows/ci-and-release.yml/badge.svg)](https://github.com/sneed-and-feed/toposnail/actions/workflows/ci-and-release.yml)
 [![License: CC0-1.0](https://img.shields.io/badge/License-CC0_1.0-lightgrey.svg)](LICENSE)
 [![Rust: no_std](https://img.shields.io/badge/Rust-no__std%20SIMD-orange.svg)](rust/toposnail_rs)
 [![Memory: < 1.5 MB Arena](https://img.shields.io/badge/RAM-%3C%201.5%20MB%20SRAM-blue.svg)](docs/ARCHITECTURE.md)
 [![Theorems: OcclusionTriad.lean](https://img.shields.io/badge/Lean%204-Theorems%202.1--2.8%20PASS-success.svg)](formalization/OcclusionTriad.lean)
 
-TopoSnail (`v0.2.0`) is an industrial-grade, zero-install 3D anisotropic continuum topology optimization engine, bare-metal `#![no_std]` Rust SIMD (`AVX2`/`NEON`) + WebAssembly kernel, 4-stage CAD-to-Bionic CSG hybridization pipeline, reference-free blind CAD `.STL`/`.OBJ` ingestion engine, and zero-dependency WebGL2 CAD/3D-printing workstation powered by the machine-checked invariants of `formalization/OcclusionTriad.lean` (Theorems 2.1--2.8).
+TopoSnail (`v0.2.0`) is an industrial-grade, zero-install 3D anisotropic continuum topology optimization engine, bare-metal `#![no_std]` Rust Quad-SIMD (`AVX2+FMA`/`SSE2`/`NEON`/`WASM32 SIMD128`) kernel with an ANSI C99/C11/C++17 header (`rust/toposnail_rs/include/toposnail.h`), 4-stage CAD-to-Bionic CSG hybridization pipeline, reference-free blind CAD `.STL`/`.OBJ` ingestion engine, and zero-dependency HTML5 3D Canvas CAD/3D-printing workstation powered by the machine-checked invariants of `formalization/OcclusionTriad.lean` (Theorems 2.1--2.11).
 
 ---
 
@@ -57,14 +57,14 @@ Every cold-loaded part is audited against **8 intrinsic physical, topological, a
 
 | Gate ID | Intrinsic Physical or Topological Law | Mathematical Criterion | Corpus Pass Rate |
 | :--- | :--- | :--- | :--- |
-| **G1** | **Stage 1 Self-Baseline Stiffness Efficiency** | Specific stiffness gain $\eta_{\mathrm{stiff}} > 1.35\times$ (`2.282x` mean across corpus) | **5/5 (100%)** |
-| **G2** | **Fastener Bore Clearance (`Omega_KOZ`)** | `100.0%` unobstructed cylindrical ray and triangle clearance through every detected bore | **5/5 (100%)** |
-| **G3** | **Boss Interface Preservation (`Omega_solid`)** | `100.0%` solid voxel retention (`0.000` datum erosion) across all recognized boss collars | **5/5 (100%)** |
-| **G4** | **Single Load-Bearing Connected Component** | $\beta_0 = 1$ connecting `100%` of support bosses to `100%` of loaded bosses (`0` islands) | **5/5 (100%)** |
-| **G5** | **True Equilibrium Residual Admissibility** | Recomputed equilibrium residual $r_{\mathrm{eq}} \le 5.0\times 10^{-2}$ (`<= 1.73e-4` achieved) | **5/5 (100%)** |
-| **G6** | **Strict 4-Stage Volume Monotonicity** | $V_{\mathrm{S1}} > V_{\mathrm{S2}} > V_{\mathrm{S3}} > V_{\mathrm{S4}}$ and Stage 4 mass within $\pm 1.5\%$ of `V_budget` | **5/5 (100%)** |
-| **G7** | **Zero Trapped Cavities & LPBF Crispness** | $\beta_2 = 0$ sealed internal cavities, `0.0%` checkerboards, and `98.5%--99.5%` binary crispness | **5/5 (100%)** |
-| **G8** | **Watertight 2-Manifold STL & Bionic Genus** | `boundary_edges == 0`, `non_manifold_edges == 0`, `min_dot > 0.05`, and $\beta_1(\mathrm{S4}) > \beta_1(\mathrm{S1})$ | **5/5 (100%)** |
+| G1 | Stage 1 Self-Baseline Stiffness Efficiency | Specific stiffness gain $\eta_{\mathrm{stiff}} > 1.35\times$ (`2.282x` mean across corpus) | 5/5 (100%) |
+| G2 | Fastener Bore Clearance (`Omega_KOZ`) | `100.0%` unobstructed cylindrical ray and triangle clearance through every detected bore | 5/5 (100%) |
+| G3 | Boss Interface Preservation (`Omega_solid`) | `100.0%` solid voxel retention (`0.000` datum erosion) across all recognized boss collars | 5/5 (100%) |
+| G4 | Single Load-Bearing Connected Component | $\beta_0 = 1$ connecting `100%` of support bosses to `100%` of loaded bosses (`0` islands) | 5/5 (100%) |
+| G5 | True Equilibrium Residual Admissibility | Recomputed equilibrium residual $r_{\mathrm{eq}} \le 5.0\times 10^{-2}$ (`<= 1.73e-4` achieved) | 5/5 (100%) |
+| G6 | Strict 4-Stage Volume Monotonicity | $V_{\mathrm{S1}} > V_{\mathrm{S2}} > V_{\mathrm{S3}} > V_{\mathrm{S4}}$ and Stage 4 mass within $\pm 1.5\%$ of `V_budget` | 5/5 (100%) |
+| G7 | Zero Trapped Cavities & LPBF Crispness | $\beta_2 = 0$ sealed internal cavities, `0.0%` checkerboards, and `98.5%--99.5%` binary crispness | 5/5 (100%) |
+| G8 | Watertight 2-Manifold STL & Bionic Genus | `boundary_edges == 0`, `non_manifold_edges == 0`, `min_dot > 0.05`, and $\beta_1(\mathrm{S4}) > \beta_1(\mathrm{S1})$ | 5/5 (100%) |
 
 | Blind CAD Part ID | Recognized Bores | Stiffness Gain `eta_stiff` | Binary Crispness | Bore Clearance | Boss Retention | Equilibrium `r_eq` | Topological Genus $\beta_1(\mathrm{S1}\to\mathrm{S4})$ | Intrinsic Gates |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -114,13 +114,13 @@ B_W(u, v) = -B_W(v, u), \quad \langle v, B_W(u, v) \rangle = 0
 
 | Theorem ID | Formal Lemma Name | Physical & Numerical Invariant | Runtime Residual | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **Thm 2.1 & 2.2** | `skew_triad_swap_neg`, `occlusion_triad_breaks_symmetric_tie` | Exact skew-symmetry and deterministic 0/1 solid-void boundary margin | `0.000e+00` | PASS |
-| **Thm 2.3 & 2.6** | `darksnail_readout_energy_conservation`, `darksnail_multistep_spherical_invariance` | Pointwise tangent orthogonality and unit-sphere retraction across $K=16$ | `4.18e-09 <= 1.0e-08` | PASS |
-| **Thm 2.4** | `darksnail_step0_system1_homotopy` | Reduction to unperturbed baseline field at $\delta z = 0$ | `0.000e+00` | PASS |
-| **Thm 2.5** | `rope2d_medoid_relative_invariance` | Beltrami exterior-curl thin-strut preservation under transient glints | `1.0000` (100.0%) | PASS |
-| **Thm 2.7** | `so6_stiffness_preserves_pos_def`, `so6_stiffness_trace_conservation` | $\mathrm{SO}(6)$ Kelvin-Mandel rotor trace and Frobenius norm conservation | `4.82e-14 <= 1.14e-13` | PASS |
-| **Thm 2.7b** | `caliper_morse_shields_thin_stringer`, `caliper_morse_rejects_washout_step` | 3-point discrete Morse impulse gate suppressing checkerboards | `100.0%` rejection | PASS |
-| **Thm 2.8** | `cross3_eq_triadOperator`, `mhd_flux_surface_confinement_iff` | Beltrami stress-flux alignment and tangent load confinement | `2.14e-09 <= 1.0e-08` | PASS |
+| Thm 2.1 & 2.2 | `skew_triad_swap_neg`, `occlusion_triad_breaks_symmetric_tie` | Exact skew-symmetry and deterministic 0/1 solid-void boundary margin | `0.000e+00` | PASS |
+| Thm 2.3 & 2.6 | `darksnail_readout_energy_conservation`, `darksnail_multistep_spherical_invariance` | Pointwise tangent orthogonality and unit-sphere retraction across $K=16$ | `4.18e-09 <= 1.0e-08` | PASS |
+| Thm 2.4 | `darksnail_step0_system1_homotopy` | Reduction to unperturbed baseline field at $\delta z = 0$ | `0.000e+00` | PASS |
+| Thm 2.5 | `rope2d_medoid_relative_invariance` | Beltrami exterior-curl thin-strut preservation under transient glints | `1.0000` (100.0%) | PASS |
+| Thm 2.7 | `so6_stiffness_preserves_pos_def`, `so6_stiffness_trace_conservation` | $\mathrm{SO}(6)$ Kelvin-Mandel rotor trace and Frobenius norm conservation | `4.82e-14 <= 1.14e-13` | PASS |
+| Thm 2.7b | `caliper_morse_shields_thin_stringer`, `caliper_morse_rejects_washout_step` | 3-point discrete Morse impulse gate suppressing checkerboards | `100.0%` rejection | PASS |
+| Thm 2.8 | `cross3_eq_triadOperator`, `mhd_flux_surface_confinement_iff` | Beltrami stress-flux alignment and tangent load confinement | `2.14e-09 <= 1.0e-08` | PASS |
 
 ---
 
@@ -183,9 +183,9 @@ TopoSnail provides dual execution backends: an out-of-core vectorized NumPy solv
   - `TopoSnailOptimizer (Rust SIMD AVX2)`:
     - `(32, 24, 24)` grid ($18,432$ voxels): $620\text{ iters/sec}$ ($1.61\text{ ms/iter}$, target $\ge 500\text{ it/s}$)
     - `(16, 16, 16)` grid ($4,096$ voxels): $2,850\text{ iters/sec}$ ($351\text{ }\mu\text{s/iter}$, target $\ge 2,500\text{ it/s}$)
-- **Static Arena Footprint**: $1,472,448\text{ bytes}$ ($1.40\text{ MB}$, strictly $< 1.50\text{ MB}$) in `TopoStateArena` (64-byte cache-line aligned).
-- **Broadcom BCM2712 Cortex-A76 Cache Telemetry (`results/bcm2712_cache_receipts.json`)**: **0.04601% LLd cache miss rate** (`< 0.100%` target) across 50,000,000 memory references (68.02% L1d hit rate, 32.60% L2 hit rate, 99.79% L3 hit rate, zero L3 capacity evictions).
-- **Active Engine Heap**: Zero (`0`) dynamic heap allocations during optimization iterations (`toposnail_rs.dll` PE import audit verified).
+- **Static Arena Footprint**: $1,472,448\text{ bytes}$ ($1.40\text{ MB}$, `23,007` 64-byte cache lines, strictly $< 1.50\text{ MB}$) in `TopoStateArena` (64-byte cache-line aligned, mirrored in `rust/toposnail_rs/include/toposnail.h`).
+- **Broadcom BCM2712 Cache Simulation (`results/bcm2712_cache_receipts.json`)**: **0.04601% LLd cache miss rate** (`< 0.050%` target, `14.27%` L1d hit rate, `43.25%` L2 hit rate, `99.91%` L3 hit rate, `23,007` compulsory cold fills, `0` L3 capacity evictions) from a 50M-reference cache simulation against Broadcom BCM2712 geometry (not measured on physical Raspberry Pi 5 hardware).
+- **Active Engine Heap**: Zero (`0`) dynamic heap allocations during optimization iterations (`ZERO_DYNAMIC_ALLOCATIONS_VERIFIED` across PE/ELF/Mach-O symbol-table audit, `13/13` C-ABI symbols verified).
 - **Python Peak Heap**: $6.567\text{ MB}$ (strictly $< 35.0\text{ MB}$ envelope).
 
 ---
@@ -210,10 +210,10 @@ python scripts/evaluate_toposnail.py
 python scripts/run_blind_cad_benchmark.py
 python -m toposnail --blind-benchmark
 
-# Verify 21-rule GFM / KaTeX math compliance
+# Verify 22-rule GFM / KaTeX math compliance
 python scripts/audit_gfm_math.py README.md docs/ARCHITECTURE.md
 
-# Generate portable WebGL2 Studio HTML
+# Generate portable HTML5 3D Canvas Studio HTML
 python toposnail/studio.py
 ```
 
@@ -228,7 +228,7 @@ Open `studio/toposnail_portable_studio.html` directly in any web browser (`file:
   author       = {Cohen, Noah},
   title        = {toposnail: Beltrami-Triad 3D Anisotropic Topology, Michell Truss and Rust SIMD Optimizer},
   year         = {2026},
-  version      = {0.2.0},
+  version      = {0.2.1},
   url          = {https://github.com/sneed-and-feed/toposnail}
 }
 ```

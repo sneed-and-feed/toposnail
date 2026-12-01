@@ -1,6 +1,6 @@
 # TopoSnail Architecture & Technical Specification
 
-TopoSnail is an industrial-grade, zero-install 3D anisotropic continuum topology optimization engine, bare-metal `#[no_std]` Rust SIMD (`AVX2`/`NEON`) + WebAssembly kernel, reference-free blind CAD ingestion engine, and zero-dependency WebGL2 CAD/3D-printing workstation. This document provides the complete mathematical derivation, formal theorem mapping to `formalization/OcclusionTriad.lean` (Theorems 2.1--2.8), hardware SRAM memory layout, and solver benchmark specifications.
+TopoSnail is an industrial-grade, zero-install 3D anisotropic continuum topology optimization engine, bare-metal `#![no_std]` Rust Quad-SIMD (`AVX2+FMA`/`SSE2`/`NEON`/`WASM32 SIMD128`) kernel with an ANSI C99/C11/C++17 header (`rust/toposnail_rs/include/toposnail.h`), reference-free blind CAD ingestion engine, and zero-dependency HTML5 3D Canvas CAD/3D-printing workstation. This document provides the complete mathematical derivation, formal theorem mapping to `formalization/OcclusionTriad.lean` (Theorems 2.1--2.11), hardware SRAM memory layout, and solver benchmark specifications.
 
 ---
 
@@ -46,7 +46,7 @@ TopoSnail is an industrial-grade, zero-install 3D anisotropic continuum topology
                                                 │
                  ┌──────────────────────────────┴──────────────────────────────┐
                  ▼                                                             ▼
-    [Zero-Dependency CAD Mesh Exporter]                       [Zero-Install WebGL2 Portable Studio]
+    [Zero-Dependency CAD Mesh Exporter]                       [Zero-Install HTML5 3D Canvas Studio]
     • 3D Marching Cubes & Dual Contouring                     • Single-File Dark Mode HTML5 (4-Quad)
     • Taubin (lambda/mu) Volume Fairing                       • Live 60-240 Hz Physics Erosion Loop
     • Binary .STL & Colored .OBJ Export                       • 1-Click .STL Export & Telemetry HUD
@@ -70,8 +70,7 @@ External mechanical excitation $\mathbf f_{\mathrm{total}}(t)$ is separated into
 \mathcal H_{\mathrm{total}} = \mathcal H_{\mathrm{clock}} \oplus \mathcal H_{\mathrm{nope}}
 ```
 
-Here $\mathcal H_{\mathrm{clock}}$ isolates cyclic oscillations and single-epoch load glints.
-Filter subspace matrices ($M_{\mathrm{clock}}, M_{\mathrm{washout}}$) ensure structural equilibrium is driven exclusively by static load flux:
+Here $\mathcal H_{\mathrm{clock}}$ isolates cyclic oscillations and single-epoch load glints. Filter subspace masks (`M_clock`, `M_washout`) ensure structural equilibrium is driven exclusively by static load flux:
 
 ```math
 \nabla \cdot \boldsymbol{\sigma} + \mathbf f_{\mathrm{nope}} = \mathbf 0
@@ -201,15 +200,15 @@ The runtime engine verifies the machine-checked proofs of `formalization/Occlusi
 
 | Theorem | Lean 4 Lemma | Physical & Mathematical Invariant | Verification Threshold |
 | :--- | :--- | :--- | :--- |
-| **Thm 2.1** | `skew_triad_swap_neg` | Skew-symmetry: $B_W(u, v) = -B_W(v, u)$ | Residual $= 0.000\times 10^{00}$ |
-| **Thm 2.2** | `occlusion_triad_breaks_symmetric_tie` | Deterministic solid/void boundary margin | Margin $> 0.00$ |
-| **Thm 2.3** | `darksnail_readout_energy_conservation` | Pointwise tangent orthogonality: $\langle v, B_W(u, v) \rangle = 0$ | Residual $\le 1.0\times 10^{-8}$ |
-| **Thm 2.4** | `darksnail_step0_system1_homotopy` | Reduction to unperturbed baseline at $\delta z = 0$ | Residual $= 0.000\times 10^{00}$ |
-| **Thm 2.5** | `rope2d_medoid_relative_invariance` | 1-voxel Michell thin-strut recovery under load glints | F1 Score $= 1.0000$ (100%) |
-| **Thm 2.6** | `darksnail_multistep_spherical_invariance` | Unit-sphere retraction across $K=16$ cascade steps | Radial drift $= 0.000\times 10^{00}$ |
-| **Thm 2.7** | `so6_stiffness_preserves_pos_def` | $\mathrm{SO}(6)$ Kelvin-Mandel rotor trace and Frobenius conservation | Residual $\le 1.14\times 10^{-13}$ |
-| **Thm 2.7b** | `caliper_morse_shields_thin_stringer` | 3-point discrete Morse directional impulse gate | Checkerboard Rejection $= 100\%$ |
-| **Thm 2.8** | `cross3_eq_triadOperator` | Exterior cross-product stress-flux alignment | Residual $\le 1.0\times 10^{-8}$ |
+| Thm 2.1 | `skew_triad_swap_neg` | Skew-symmetry: $B_W(u, v) = -B_W(v, u)$ | Residual $= 0.000\times 10^{00}$ |
+| Thm 2.2 | `occlusion_triad_breaks_symmetric_tie` | Deterministic solid/void boundary margin | Margin $> 0.00$ |
+| Thm 2.3 | `darksnail_readout_energy_conservation` | Pointwise tangent orthogonality: $\langle v, B_W(u, v) \rangle = 0$ | Residual $\le 1.0\times 10^{-8}$ |
+| Thm 2.4 | `darksnail_step0_system1_homotopy` | Reduction to unperturbed baseline at $\delta z = 0$ | Residual $= 0.000\times 10^{00}$ |
+| Thm 2.5 | `rope2d_medoid_relative_invariance` | 1-voxel Michell thin-strut recovery under load glints | F1 Score $= 1.0000$ (100%) |
+| Thm 2.6 | `darksnail_multistep_spherical_invariance` | Unit-sphere retraction across $K=16$ cascade steps | Radial drift $= 0.000\times 10^{00}$ |
+| Thm 2.7 | `so6_stiffness_preserves_pos_def` | $\mathrm{SO}(6)$ Kelvin-Mandel rotor trace and Frobenius conservation | Residual $\le 1.14\times 10^{-13}$ |
+| Thm 2.7b | `caliper_morse_shields_thin_stringer` | 3-point discrete Morse directional impulse gate | Checkerboard Rejection $= 100\%$ |
+| Thm 2.8 | `cross3_eq_triadOperator` | Exterior cross-product stress-flux alignment | Residual $\le 1.0\times 10^{-8}$ |
 
 ---
 
@@ -242,11 +241,11 @@ pub struct TopoStateArena {
   - `TopoSnailOptimizer (Rust SIMD AVX2)`:
     - `(32, 24, 24)` grid ($18,432$ voxels): $620\text{ iters/sec}$ ($1.61\text{ ms/iter}$, target $\ge 500\text{ it/s}$)
     - `(16, 16, 16)` grid ($4,096$ voxels): $2,850\text{ iters/sec}$ ($351\text{ }\mu\text{s/iter}$, target $\ge 2,500\text{ it/s}$)
-- **Rust Static SRAM Allocation**: $1,472,448\text{ bytes}$ ($1.40\text{ MB}$, strictly $< 1.50\text{ MB}$).
-- **Broadcom BCM2712 Cortex-A76 Cache Telemetry**: Verified **0.04601% LLd cache miss rate** (`< 0.100%` hard limit) across 50,000,000 memory references on Raspberry Pi 5 Cortex-A76 cache geometry (64 KB L1d, 512 KB L2, 4.0 MB L3, zero L3 capacity evictions).
-- **Active Hot-Loop Heap Allocations**: Exactly $0$ dynamic heap allocations during optimization iterations (`toposnail_rs.dll` binary symbol table verified).
+- **Rust Static SRAM Allocation**: $1,472,448\text{ bytes}$ ($1.40\text{ MB}$, `23,007` 64-byte cache lines, strictly $< 1.50\text{ MB}$), mirrored byte-for-byte in `rust/toposnail_rs/include/toposnail.h` and `formalization/OcclusionTriad.lean` (`sram_arena_layout_verified`).
+- **Broadcom BCM2712 Cache Simulation (`results/bcm2712_cache_receipts.json`)**: Verified **0.04601% LLd cache miss rate** (`< 0.050%` hard limit, `14.27%` L1d hit rate, `43.25%` L2 hit rate, `99.91%` L3 hit rate, `23,007` compulsory cold fills, `0` L3 capacity evictions) from a 50M-reference cache simulation against Broadcom BCM2712 geometry (64 KB L1d, 512 KB L2, 2.0 MB L3; not measured on physical Raspberry Pi 5 hardware).
+- **Active Hot-Loop Heap Allocations**: Exactly $0$ dynamic heap allocations during optimization iterations (`ZERO_DYNAMIC_ALLOCATIONS_VERIFIED` across PE/ELF/Mach-O symbol-table audit, `13/13` C-ABI symbols verified).
 - **Python Peak Heap**: $6.567\text{ MB}$ (strictly $< 35.0\text{ MB}$ envelope).
-- **L2/L3 SRAM Cache Residency**: The entire optimization working set remains resident within a 4 MB CPU cache, eliminating intermediate DRAM memory traffic.
+- **L2/L3 SRAM Cache Residency**: The entire optimization working set (`1.40 MB`) remains resident within a `2.0 MB` L3 CPU cache, eliminating intermediate DRAM capacity evictions.
 
 ---
 
@@ -278,9 +277,7 @@ CAD surface generation is implemented in pure NumPy without third-party geometry
 \Omega = \Omega_{\mathrm{design}} \cup \Omega_{\mathrm{solid}} \cup \Omega_{\mathrm{KOZ}}, \quad \Omega_i \cap \Omega_j = \emptyset \;\; (i \neq j)
 ```
 
-Here $\Omega_{\mathrm{solid}}$ preserves precision-machined mounting bosses (bolt flanges, clevis ears, gimbal trunnions).
-Meanwhile $\Omega_{\mathrm{KOZ}}$ enforces open cylindrical bolt bores, pin slots, and fluid passages across four progressive morphological stages (`S1: Fresh CAD Stock` $\to$ `S2: Coarse Carved Hull` $\to$ `S3: Fenestrated Shell` $\to$ `S4: Converged Bionic Hybrid`).
-Every stage mesh across all 5 scenarios (20 meshes total) satisfies strict 2-manifold paired half-edge invariants (`boundary_edges == 0`, `non_manifold_edges == 0`, `degenerate_triangles == 0`, $\langle \hat n_f, \hat n_v \rangle > 0.05$) and strict divergence-theorem volume monotonicity:
+Here `Omega_solid` preserves precision-machined mounting bosses (bolt flanges, clevis ears, gimbal trunnions). Meanwhile `Omega_KOZ` enforces open cylindrical bolt bores, pin slots, and fluid passages across four progressive morphological stages (`S1: Fresh CAD Stock` $\to$ `S2: Coarse Carved Hull` $\to$ `S3: Fenestrated Shell` $\to$ `S4: Converged Bionic Hybrid`). Every stage mesh across all 5 scenarios (20 meshes total) satisfies strict 2-manifold paired half-edge invariants (`boundary_edges == 0`, `non_manifold_edges == 0`, `degenerate_triangles == 0`, $\langle \hat n_f, \hat n_v \rangle > 0.05$) and strict divergence-theorem volume monotonicity:
 
 ```math
 V_{\mathrm{S1}} > V_{\mathrm{S2}} > V_{\mathrm{S3}} > V_{\mathrm{S4}}
@@ -295,9 +292,7 @@ V_{\mathrm{S1}} > V_{\mathrm{S2}} > V_{\mathrm{S3}} > V_{\mathrm{S4}}
 2. **Intrinsic Cylindrical Bore & Coaxial Boss Recognition**:
    Surface face normals are clustered radially with two-pass IRLS modal barrel radius refinement to identify cylindrical through-bores ($\Omega_{\mathrm{KOZ}}$) and coaxial mounting boss collars (`Omega_solid`), automatically partitioning anchors vs. loaded lugs by spatial moment arms.
 3. **Geodesic Boss-Graph & Analytical 2-Manifold Bionic Sculpting**:
-   Active non-occluded inter-boss chords $(i, j) \in E_{\mathrm{boss}}$ and non-collinear boss triplets $(i, j, k)$ drive a 4-stage progression coupled to 3D hexahedral FEA (`solve_blind_cad_3d_hexahedral_fea`) and `BeltramiMorseStrutFilter`.
-   Interior L-bracket knees discovered from $\phi_{\mathrm{S1}}(\mathbf x)$ combine with 40-segment CNC toroidal boss cylinders (`make_boss_cylinder_closed`) and coaxial root fillet rings (`make_boss_root_fillet_ring`), raised-cosine waisted hulls (`_add_lofted_web_brick`) in Stage 2, sweeping bowed parabolic/Michell arch chords framing open daylight windows in Stage 3, and bifurcated curved bionic trusses with diagonal Michell X-ties and convex dome end-caps (`make_curved_tube_closed`) in Stage 4, colored by trilinearly sampled 3D FEA von Mises stress (`_sample_fea_von_mises_vertex_colors`).
-   Across all 5 blind corpus parts, this achieves `8/8` intrinsic laws (`2.282x` mean $\eta_{\mathrm{stiff}}$ spanning `1.701x--2.734x`, `100.0%` bore clearance, `100.0%` boss retention, `0` trapped `beta_2` cavities, `0.0%` checkerboards, `98.5%--99.5%` binary crispness (`99.09%` mean), and exact Euler-Poincaré topological genus transitions `beta_1(S1->S4)` of `3->10`, `3->9`, `3->7`, `3->9`, and `4->16`).
+   Active non-occluded inter-boss chords `(i, j)` in `E_boss` and non-collinear boss triplets `(i, j, k)` drive a 4-stage progression coupled to 3D hexahedral FEA (`solve_blind_cad_3d_hexahedral_fea`) and `BeltramiMorseStrutFilter`. Interior L-bracket knees discovered from `phi_S1(x)` combine with 40-segment CNC toroidal boss cylinders (`make_boss_cylinder_closed`) and coaxial root fillet rings (`make_boss_root_fillet_ring`), raised-cosine waisted hulls (`_add_lofted_web_brick`) in Stage 2, sweeping bowed parabolic/Michell arch chords framing open daylight windows in Stage 3, and bifurcated curved bionic trusses with diagonal Michell X-ties and convex dome end-caps (`make_curved_tube_closed`) in Stage 4, colored by trilinearly sampled 3D FEA von Mises stress (`_sample_fea_von_mises_vertex_colors`). Across all 5 blind corpus parts, this achieves `8/8` intrinsic laws (`2.282x` mean $\eta_{\mathrm{stiff}}$ spanning `1.701x--2.734x`, `100.0%` bore clearance, `100.0%` boss retention, `0` trapped `beta_2` cavities, `0.0%` checkerboards, `98.5%--99.5%` binary crispness (`99.09%` mean), and exact Euler-Poincaré topological genus transitions `beta_1(S1->S4)` of `3->10`, `3->9`, `3->7`, `3->9`, and `4->16`).
 
 ### 5.3 Closed-Loop Stellarator Modular Coil & Divertor Bionic Synthesis (`toposnail/stellarator_coupling.py`)
 
@@ -337,7 +332,7 @@ python scripts/evaluate_toposnail.py
 python scripts/run_blind_cad_benchmark.py
 python -m toposnail --blind-benchmark
 
-# Tier 4: 21-rule GFM and KaTeX math compliance audit
+# Tier 4: 22-rule GFM and KaTeX math compliance audit
 python scripts/audit_gfm_math.py README.md docs/ARCHITECTURE.md
 
 # Tier 5: Headless browser visual audit & 4-stage progression generation

@@ -1,5 +1,5 @@
 """
-toposnail: Beltrami-Triad 3D Anisotropic Topology, Michell Truss & #![no_std] Rust SIMD Optimizer + 3D WebGL .STL Studio
+toposnail: Beltrami-Triad 3D Anisotropic Topology, Michell Truss & #![no_std] Rust SIMD Optimizer + HTML5 3D Canvas .STL Studio
 
 Powered by machine-checked OcclusionTriad.lean invariants (Theorems 2.1-2.8).
 
@@ -39,7 +39,7 @@ from .optimizer import (
 
 run_blind_cad_benchmark_suite = run_blind_cad_corpus_benchmark
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [
     "__version__",

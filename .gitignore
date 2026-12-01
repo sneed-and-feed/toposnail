@@ -1,7 +1,6 @@
 __pycache__/
 *.py[cod]
 *$py.class
-*.so
 .Python
 build/
 develop-eggs/
@@ -18,6 +17,8 @@ wheels/
 .installed.cfg
 *.egg
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .venv/
 venv/
 ENV/
@@ -26,6 +27,7 @@ ENV/
 *.segy
 *.sgy
 target/
+rust/*/target/
+formalization/.lake/
 .agents/
-
 ORIGINAL_REQUEST.md

@@ -1752,7 +1752,7 @@ def build_scen_04_data(
     Returns a `ScenarioPayloadDict` (subclass of `dict`) containing:
     - `stages`: List of 4 progressive stage dicts (S1..S4)
     - `mesh`: `{vertices, faces, colors, normals}` (points to Stage 4 bionic hybrid)
-    - `fields_b64`: Base64-encoded uint8 3D scalar fields for WebGL2 studio
+    - `fields_b64`: Base64-encoded uint8 3D scalar fields for HTML5 3D Canvas studio
     - Raw 3D numpy arrays accessible via `data["rho"]`, `data["vm"]`, `data["th"]`,
       `data["u_strain"]`, `data["curl_sal"]`, `data["fiber_angle"]`, and `data["fields"]`
     - `supports`: 4 Cardan gimbal trunnion fixed supports at `(+/-0.74, 0, +0.56)` and `(0, +/-0.74, +0.56)`

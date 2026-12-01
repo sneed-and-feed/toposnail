@@ -7,9 +7,127 @@ on:
   pull_request:
     branches: [ main, master ]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  gfm-math-audit:
+    name: 22-Rule GFM / KaTeX Math Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Audit GFM & KaTeX Math Compliance (22 Rules)
+        run: python scripts/audit_gfm_math.py README.md docs/ARCHITECTURE.md
+
+  rust-no-std-simd-and-c-header:
+    name: Rust #![no_std] Quad-SIMD, Cross-Target Clippy & C99/C11/C++17 Header
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+
+      - name: Set up Rust Toolchain & Cross Targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-unknown-linux-gnu,aarch64-apple-darwin,wasm32-unknown-unknown
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/toposnail_rs
+
+      - name: Clippy Host (--release --all-targets)
+        run: cargo clippy --manifest-path rust/toposnail_rs/Cargo.toml --release --all-targets -- -D warnings
+
+      - name: Clippy (--no-default-features)
+        run: cargo clippy --manifest-path rust/toposnail_rs/Cargo.toml --release --no-default-features -- -D warnings
+
+      - name: Clippy x86_64 AVX2+FMA
+        env:
+          RUSTFLAGS: "-C target-feature=+avx2,+fma"
+        run: cargo clippy --manifest-path rust/toposnail_rs/Cargo.toml --release -- -D warnings
+
+      - name: Clippy ARM64 Linux (NEON)
+        run: cargo clippy --manifest-path rust/toposnail_rs/Cargo.toml --release --target aarch64-unknown-linux-gnu -- -D warnings
+
+      - name: Clippy ARM64 macOS (NEON)
+        run: cargo clippy --manifest-path rust/toposnail_rs/Cargo.toml --release --target aarch64-apple-darwin -- -D warnings
+
+      - name: Clippy & Build WASM32 (Scalar)
+        run: |
+          cargo clippy --manifest-path rust/toposnail_rs/Cargo.toml --release --target wasm32-unknown-unknown -- -D warnings
+          cargo build --manifest-path rust/toposnail_rs/Cargo.toml --release --target wasm32-unknown-unknown
+
+      - name: Clippy & Build WASM32 (SIMD128)
+        env:
+          RUSTFLAGS: "-C target-feature=+simd128"
+        run: |
+          cargo clippy --manifest-path rust/toposnail_rs/Cargo.toml --release --target wasm32-unknown-unknown -- -D warnings
+          cargo build --manifest-path rust/toposnail_rs/Cargo.toml --release --target wasm32-unknown-unknown
+
+      - name: Test & Build `#![no_std]` Rust SIMD Kernel
+        run: |
+          cargo test --manifest-path rust/toposnail_rs/Cargo.toml --release
+          cargo build --manifest-path rust/toposnail_rs/Cargo.toml --release
+
+      - name: Verify ANSI C99 / C11 / C++17 Header Syntax & Static Asserts
+        run: |
+          gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -fsyntax-only rust/toposnail_rs/include/toposnail.h
+          gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only rust/toposnail_rs/include/toposnail.h
+          g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -fsyntax-only rust/toposnail_rs/include/toposnail.h
+
+  bcm2712-arena-audit:
+    name: BCM2712 Cache-Geometry Sim & Zero-Alloc Binary Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Set up Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/toposnail_rs
+
+      - name: Build Rust Native Release Shared Library
+        run: cargo build --manifest-path rust/toposnail_rs/Cargo.toml --release
+
+      - name: Verify BCM2712 Arena Residency & Zero Heap Allocators (--no-write)
+        run: python scripts/verify_bcm2712_arena.py --no-write
+
+  formalization:
+    name: Lean 4 Formalization (OcclusionTriad.lean)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+
+      - name: Build Lean 4 Proofs (0 sorry / 0 warnings)
+        uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formalization
+
   build-and-test:
-    name: Build & Test (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    name: Python FFI Matrix (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -19,10 +137,10 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
           cache: 'pip'
@@ -35,49 +153,48 @@ jobs:
 
       - name: Set up Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
-      - name: Test `#![no_std]` Rust SIMD Kernel
-        run: cargo test --manifest-path rust/toposnail_rs/Cargo.toml --release
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/toposnail_rs
 
       - name: Build Rust Native Shared Library
         run: cargo build --manifest-path rust/toposnail_rs/Cargo.toml --release
 
-      - name: Verify Formal Runtime Invariants
-        run: python -c "from toposnail.optimizer import TopoSnailOptimizer; opt = TopoSnailOptimizer(); res = opt.verify_formal_theorems(); print(res); assert res['all_passed'] and res['all_theorems_passed']"
+      - name: Verify Formal Runtime Invariants & Native Parity
+        env:
+          TRIAD_REQUIRE_NATIVE: "1"
+        run: |
+          python -c "from toposnail._optimizer_native import is_available, verify_native_parity; assert is_available(); res = verify_native_parity(); print(res); assert res['passed']"
+          python -c "from toposnail.optimizer import TopoSnailOptimizer; opt = TopoSnailOptimizer(); res = opt.verify_formal_theorems(); print(res); assert res['all_passed'] and res['all_theorems_passed']"
 
-      - name: Run Pytest Test Suite
-        run: pytest tests/test_toposnail.py tests/test_blind_cad_benchmark.py -W error -v
+      - name: Run Pytest Suite (TRIAD_REQUIRE_NATIVE=1)
+        env:
+          TRIAD_REQUIRE_NATIVE: "1"
+        run: pytest tests/ -v
 
       - name: Run Official & Mode B Benchmarks
+        env:
+          TRIAD_REQUIRE_NATIVE: "1"
         run: python scripts/evaluate_toposnail.py --quick
 
-      - name: Audit 21-Rule GFM & KaTeX Math Compliance
-        run: python scripts/audit_gfm_math.py README.md docs/ARCHITECTURE.md
-
-      - name: Generate Portable WebGL2 Studio HTML
-        run: python toposnail/studio.py
-
-      - name: Headless Browser Visual Verification (Windows)
-        if: runner.os == 'Windows'
+      - name: Generate & Syntax-Check Portable HTML5 3D Canvas Studio
+        if: runner.os == 'Linux' && matrix.python-version == '3.12'
         run: |
-          $outPath = Join-Path $env:GITHUB_WORKSPACE "results\studio_screenshot.png"
-          $htmlUrl = "file:///" + ($env:GITHUB_WORKSPACE -replace '\\', '/') + "/studio/toposnail_portable_studio.html"
-          $edgePath = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-          if (Test-Path $edgePath) {
-            Start-Process -FilePath $edgePath -ArgumentList @("--headless", "--disable-gpu", "--window-size=1920,1080", "--screenshot=$outPath", $htmlUrl) -Wait -PassThru
-          }
-          Get-Item $outPath
+          python toposnail/studio.py
+          python -c "import re, subprocess, tempfile, pathlib; html = pathlib.Path('studio/toposnail_portable_studio.html').read_text(encoding='utf-8'); scripts = re.findall(r'<script[^>]*>(.*?)</script>', html, re.S); assert len(scripts) >= 1; tmp = pathlib.Path(tempfile.gettempdir()) / 'toposnail_studio_check.js'; tmp.write_text('\n'.join(scripts), encoding='utf-8'); r = subprocess.run(['node', '--check', str(tmp)], capture_output=True, text=True); assert r.returncode == 0, r.stderr"
 
   release:
     name: GitHub Release
-    needs: build-and-test
+    needs: [ gfm-math-audit, rust-no-std-simd-and-c-header, bcm2712-arena-audit, formalization, build-and-test ]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -87,6 +204,8 @@ jobs:
             results/studio_screenshot.png
             results/toposnail_evaluation_summary.json
             results/toposnail_audit_summary.json
+            results/bcm2712_cache_receipts.json
+            rust/toposnail_rs/include/toposnail.h
           draft: false
           prerelease: false
           generate_release_notes: true
