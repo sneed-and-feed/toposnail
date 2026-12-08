@@ -503,7 +503,7 @@ table.benchmark-table tr.active {
 <header>
     <div class="logo-group">
         <div class="logo-title">TOPOSNAIL <span>STUDIO</span></div>
-        <div class="badge-version">v0.2.1</div>
+        <div class="badge-version">v0.2.2</div>
         <select id="selectScenario" onchange="onScenarioChange()">
             <option value="01_cantilever_michell_truss">01 Cantilever Michell Truss</option>
             <option value="02_aerospace_jet_bracket">02 Aerospace Jet Bracket</option>
@@ -4719,7 +4719,7 @@ function exportBinarySTL() {
     const buffer = new ArrayBuffer(bufferSize);
     const view = new DataView(buffer);
 
-    const header = "TopoSnail v0.2.1 Binary STL Mesh - CC0-1.0 Public Domain";
+    const header = "TopoSnail v0.2.2 Binary STL Mesh - CC0-1.0 Public Domain";
     for (let i = 0; i < 80; i++) {
         view.setUint8(i, i < header.length ? header.charCodeAt(i) : 32);
     }
@@ -4781,7 +4781,7 @@ function exportWavefrontOBJ() {
     const scen = getActiveScenario();
     if (!scen || !scen.mesh || !scen.mesh.faces) return;
     const mesh = scen.mesh;
-    const lines = ["# TopoSnail v0.2.1 Wavefront OBJ Export", "# CC0-1.0 Public Domain"];
+    const lines = ["# TopoSnail v0.2.2 Wavefront OBJ Export", "# CC0-1.0 Public Domain"];
 
     for (let i = 0; i < mesh.vertices.length; i++) {
         const v = mesh.vertices[i];

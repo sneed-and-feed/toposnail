@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "toposnail"
-version = "0.2.1"
+version = "0.2.2"
 description = "toposnail: Beltrami-Triad 3D Anisotropic Topology, Michell Truss & #![no_std] Rust SIMD Optimizer + HTML5 3D Canvas .STL Studio"
 authors = [{ name = "Noah Cohen" }]
 readme = "README.md"

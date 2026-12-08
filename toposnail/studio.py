@@ -39,7 +39,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 import numpy as np
 
-STUDIO_VERSION = "0.2.1"
+STUDIO_VERSION = "0.2.2"
 
 SCENARIO_DESCRIPTIONS: Dict[str, str] = {
     "01_cantilever_michell_truss": "01 Cantilever Michell Truss (Tip Shear, +/-45 deg Struts, 0% Checkerboards)",
@@ -5382,7 +5382,7 @@ function exportBinarySTL() {{
     const buffer = new ArrayBuffer(bufferSize);
     const view = new DataView(buffer);
 
-    const header = "TopoSnail v0.2.1 Binary STL Mesh - CC0-1.0 Public Domain";
+    const header = "TopoSnail v0.2.2 Binary STL Mesh - CC0-1.0 Public Domain";
     for (let i = 0; i < 80; i++) {{
         view.setUint8(i, i < header.length ? header.charCodeAt(i) : 32);
     }}
@@ -5444,7 +5444,7 @@ function exportWavefrontOBJ() {{
     const scen = getActiveScenario();
     if (!scen || !scen.mesh || !scen.mesh.faces) return;
     const mesh = scen.mesh;
-    const lines = ["# TopoSnail v0.2.1 Wavefront OBJ Export", "# CC0-1.0 Public Domain"];
+    const lines = ["# TopoSnail v0.2.2 Wavefront OBJ Export", "# CC0-1.0 Public Domain"];
 
     for (let i = 0; i < mesh.vertices.length; i++) {{
         const v = mesh.vertices[i];

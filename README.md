@@ -1,13 +1,14 @@
-# TopoSnail: Beltrami-Triad 3D Anisotropic Topology, Michell Truss & `#![no_std]` Rust SIMD Optimizer (v0.2.1)
+# TopoSnail: Beltrami-Triad 3D Anisotropic Topology, Michell Truss & `#![no_std]` Rust SIMD Optimizer (v0.2.2)
 
-[![Version: v0.2.1](https://img.shields.io/badge/Version-v0.2.1-brightgreen.svg)](pyproject.toml)
+[![Version: v0.2.2](https://img.shields.io/badge/Version-v0.2.2-brightgreen.svg)](pyproject.toml)
 [![CI](https://github.com/sneed-and-feed/toposnail/actions/workflows/ci-and-release.yml/badge.svg)](https://github.com/sneed-and-feed/toposnail/actions/workflows/ci-and-release.yml)
 [![License: CC0-1.0](https://img.shields.io/badge/License-CC0_1.0-lightgrey.svg)](LICENSE)
 [![Rust: no_std](https://img.shields.io/badge/Rust-no__std%20SIMD-orange.svg)](rust/toposnail_rs)
+[![Tier 1 Verified](https://img.shields.io/badge/Tier_1-Miri_0_UB_%7C_8_PBT_%7C_6%2F6_Mutants-00c853.svg?style=flat-square)](rust/toposnail_rs/tests/pbt_invariants.rs)
 [![Memory: < 1.5 MB Arena](https://img.shields.io/badge/RAM-%3C%201.5%20MB%20SRAM-blue.svg)](docs/ARCHITECTURE.md)
 [![Theorems: OcclusionTriad.lean](https://img.shields.io/badge/Lean%204-Theorems%202.1--2.8%20PASS-success.svg)](formalization/OcclusionTriad.lean)
 
-TopoSnail (`v0.2.0`) is an industrial-grade, zero-install 3D anisotropic continuum topology optimization engine, bare-metal `#![no_std]` Rust Quad-SIMD (`AVX2+FMA`/`SSE2`/`NEON`/`WASM32 SIMD128`) kernel with an ANSI C99/C11/C++17 header (`rust/toposnail_rs/include/toposnail.h`), 4-stage CAD-to-Bionic CSG hybridization pipeline, reference-free blind CAD `.STL`/`.OBJ` ingestion engine, and zero-dependency HTML5 3D Canvas CAD/3D-printing workstation powered by the machine-checked invariants of `formalization/OcclusionTriad.lean` (Theorems 2.1--2.11).
+TopoSnail (`v0.2.2`) is an industrial-grade, zero-install 3D anisotropic continuum topology optimization engine, bare-metal Tier 1 verified `#![no_std]` Rust Quad-SIMD (`AVX2+FMA`/`SSE2`/`NEON`/`WASM32 SIMD128`) kernel (`#![forbid(unsafe_code)]` `src/safe_core.rs`, isolated `src/simd.rs`, thin defensive C-ABI `src/lib.rs`, `8` lib + `8` Lean-theorem PBT invariants in `tests/pbt_invariants.rs`, Miri `0` UB, `6/6` mutation kill rate, and a parallel `rust-miri-and-pbt` CI gate) with an ANSI C99/C11/C++17 header (`rust/toposnail_rs/include/toposnail.h`), 4-stage CAD-to-Bionic CSG hybridization pipeline, reference-free blind CAD `.STL`/`.OBJ` ingestion engine, and zero-dependency HTML5 3D Canvas CAD/3D-printing workstation powered by the machine-checked invariants of `formalization/OcclusionTriad.lean` (Theorems 2.1--2.11).
 
 ---
 
@@ -200,6 +201,11 @@ cd toposnail
 # Install Python requirements
 pip install numpy pytest
 
+# Run Rust Tier 1 release unit + theorem PBT tests (8 lib + 8 PBT) & Miri 0-UB check
+cargo test --manifest-path rust/toposnail_rs/Cargo.toml --release
+cargo +nightly miri test --manifest-path rust/toposnail_rs/Cargo.toml --lib
+cargo +nightly miri test --manifest-path rust/toposnail_rs/Cargo.toml --test pbt_invariants
+
 # Run the pytest test suite (canonical + blind CAD ingestion benchmarks)
 pytest tests/test_toposnail.py tests/test_blind_cad_benchmark.py -v
 
@@ -228,7 +234,7 @@ Open `studio/toposnail_portable_studio.html` directly in any web browser (`file:
   author       = {Cohen, Noah},
   title        = {toposnail: Beltrami-Triad 3D Anisotropic Topology, Michell Truss and Rust SIMD Optimizer},
   year         = {2026},
-  version      = {0.2.1},
+  version      = {0.2.2},
   url          = {https://github.com/sneed-and-feed/toposnail}
 }
 ```

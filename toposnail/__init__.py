@@ -39,7 +39,7 @@ from .optimizer import (
 
 run_blind_cad_benchmark_suite = run_blind_cad_corpus_benchmark
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 __all__ = [
     "__version__",
