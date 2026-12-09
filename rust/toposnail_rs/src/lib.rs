@@ -132,26 +132,60 @@ pub unsafe fn compute_spatial_mad_floor_256(
 
 // --- Exported C-ABI Functions (13 Symbols) ---
 
-static mut STATIC_ARENA: TopoStateArena = TopoStateArena::new_const();
+struct SyncStaticArena {
+    in_use: core::sync::atomic::AtomicBool,
+    arena: core::cell::UnsafeCell<TopoStateArena>,
+}
 
-/// Allocates and initializes a static `TopoStateArena`.
+// SAFETY: Mutable access to `arena` is exclusively synchronized by the Acquire/Release
+// `in_use` flag checked out in `toposnail_arena_new` and released in `toposnail_arena_free`.
+unsafe impl Sync for SyncStaticArena {}
+
+static STATIC_ARENA: SyncStaticArena = SyncStaticArena {
+    in_use: core::sync::atomic::AtomicBool::new(false),
+    arena: core::cell::UnsafeCell::new(TopoStateArena::new_const()),
+};
+
+/// Atomically checks out and initializes the static `TopoStateArena`.
+///
+/// Returns `NULL` if the static arena is already checked out on another thread/handle
+/// (callers requiring concurrent instances should allocate a 64-byte aligned
+/// `TopoStateArena` and initialize it via `toposnail_arena_reset`).
 ///
 /// # Safety
-/// The returned pointer references static arena memory with `size_of::<TopoStateArena>()` bytes.
-/// Callers must ensure synchronized access across threads.
+/// The returned non-null pointer references static arena memory with
+/// `size_of::<TopoStateArena>()` bytes until released via `toposnail_arena_free`.
 #[no_mangle]
 pub unsafe extern "C" fn toposnail_arena_new() -> *mut TopoStateArena {
-    let ptr = &raw mut STATIC_ARENA;
+    if STATIC_ARENA
+        .in_use
+        .compare_exchange(
+            false,
+            true,
+            core::sync::atomic::Ordering::Acquire,
+            core::sync::atomic::Ordering::Relaxed,
+        )
+        .is_err()
+    {
+        return core::ptr::null_mut();
+    }
+    let ptr = STATIC_ARENA.arena.get();
     (*ptr).reset(MAX_GRID_Z as u32, MAX_GRID_Y as u32, MAX_GRID_X as u32, 0.25);
     ptr
 }
 
-/// Frees arena resources (no-op for static allocation-free arena).
+/// Releases the static `TopoStateArena` checkout (no-op for NULL or caller-owned buffers).
 ///
 /// # Safety
-/// `_arena` may be null or must point to a valid `TopoStateArena`.
+/// `arena` may be null or must point to a valid `TopoStateArena`.
 #[no_mangle]
-pub unsafe extern "C" fn toposnail_arena_free(_arena: *mut TopoStateArena) {}
+pub unsafe extern "C" fn toposnail_arena_free(arena: *mut TopoStateArena) {
+    if !arena.is_null() && core::ptr::eq(arena, STATIC_ARENA.arena.get()) {
+        STATIC_ARENA
+            .in_use
+            .store(false, core::sync::atomic::Ordering::Release);
+    }
+}
 
 /// Resets arena state and dimensions.
 ///
@@ -932,8 +966,11 @@ mod tests {
         );
     }
 
+    static TEST_STATIC_ARENA_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn test_step_iter_lifecycle() {
+        let _guard = TEST_STATIC_ARENA_LOCK.lock().unwrap();
         let dim = if cfg!(miri) { 3 } else { 8 };
         unsafe {
             let arena = toposnail_arena_new();
@@ -954,6 +991,29 @@ mod tests {
         exact_sphere_norm_ulp_polish(&mut v, 1.0f32);
         for (i, &vi) in v.iter().enumerate().skip(2) {
             assert_eq!(vi, 0.0f32, "Zero coordinate {} was perturbed!", i);
+        }
+    }
+
+    #[test]
+    fn test_static_arena_checkout_thread_safety() {
+        let _guard = TEST_STATIC_ARENA_LOCK.lock().unwrap();
+        unsafe {
+            let p1 = toposnail_arena_new();
+            assert!(!p1.is_null(), "First static arena checkout must succeed");
+            // Concurrent checkout from another thread must fail closed (NULL) rather than data-racing
+            let concurrent_null = std::thread::spawn(|| toposnail_arena_new().is_null())
+                .join()
+                .expect("worker thread panicked");
+            assert!(
+                concurrent_null,
+                "Concurrent static arena checkout must return NULL while in use"
+            );
+            toposnail_arena_free(p1);
+            // After release, checkout succeeds again
+            let p3 = toposnail_arena_new();
+            assert!(!p3.is_null(), "Checkout must succeed after toposnail_arena_free");
+            assert_eq!(p1, p3);
+            toposnail_arena_free(p3);
         }
     }
 

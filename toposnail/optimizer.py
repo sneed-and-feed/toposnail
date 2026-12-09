@@ -46,6 +46,29 @@ from .elasticity import (
     ThomsenTTIAnisotropicElasticEngine,
 )
 
+try:
+    from . import _optimizer_native as _native
+except ImportError:
+    _native = None  # type: ignore[assignment]
+
+
+def _resolve_optimizer_native(backend: str, use_native: Optional[bool]) -> bool:
+    if use_native is False:
+        return False
+    b = str(backend).lower()
+    if b == "numpy":
+        return False
+    if _native is None:
+        if b == "rust" or use_native is True:
+            raise RuntimeError("Rust backend requested but toposnail._optimizer_native could not be imported.")
+        return False
+    if use_native is None and b == "auto" and _native.is_native_disabled_by_env():
+        return False
+    avail = bool(_native.is_available())
+    if not avail and (b == "rust" or use_native is True):
+        raise RuntimeError("Rust backend requested but compiled toposnail_rs shared library is unavailable.")
+    return avail
+
 
 @dataclass
 class BoundaryConditions3D:
@@ -165,34 +188,48 @@ class BeltramiMorseStrutFilter:
         self,
         morse_threshold: float = 1e-4,
         mad_scale: float = 5.5,
+        use_native: Optional[bool] = None,
     ):
         self.morse_threshold = float(morse_threshold)
         self.mad_scale = float(mad_scale)
+        self.use_native = _resolve_optimizer_native("auto", use_native)
+        self.native_dispatch_count: int = 0
 
     @staticmethod
     def compute_spatial_mad_floor_256(
-        salience_flat: np.ndarray, mask_valid: np.ndarray
+        salience_flat: np.ndarray,
+        mask_valid: np.ndarray,
+        *,
+        use_native: Optional[bool] = None,
     ) -> float:
         """
         Deterministic 256-sample strided stack MAD floor (0.000e+00 residual vs. Rust C-ABI):
             tau_MAD = median(sample) + 5.5 * 1.4826 * MAD(sample).
+        Automatically dispatches to Rust `compute_spatial_mad_floor_256_c` when available
+        unless opted out (`use_native=False`).
         """
-        flat_s = np.asarray(salience_flat, dtype=np.float32).reshape(-1)
+        flat_s = np.ascontiguousarray(salience_flat, dtype=np.float32).reshape(-1)
         flat_m = np.asarray(mask_valid, dtype=bool).reshape(-1)
-
-        valid_idx = np.where(flat_m)[0]
-        n_valid = len(valid_idx)
-        if n_valid == 0:
+        if flat_s.size == 0 or not np.any(flat_m):
             return 0.0
+        # Rust `clock_mask` semantics: non-zero byte masks OUT voxel (inverse of `mask_valid`)
+        clock_mask_u8 = np.ascontiguousarray((~flat_m).astype(np.uint8))
+        if _resolve_optimizer_native("auto", use_native) and np.all(np.isfinite(flat_s)):
+            return float(_native.native_compute_mad_floor_256(flat_s, clock_mask_u8))
+        if _native is not None:
+            return float(_native.np_compute_spatial_mad_floor_256(flat_s, clock_mask_u8))
 
-        if n_valid <= 256:
-            samples = flat_s[valid_idx]
-        else:
-            step = n_valid // 256
-            samples = flat_s[valid_idx[: 256 * step : step]]
-
-        med = float(np.median(samples))
-        mad = float(np.median(np.abs(samples - med)))
+        n_vox = flat_s.size
+        samples = np.empty(256, dtype=np.float32)
+        for idx in range(256):
+            p_idx = (idx * 64) % n_vox
+            val = 0.0 if clock_mask_u8[p_idx] != 0 else float(flat_s[p_idx])
+            samples[idx] = val if math.isfinite(val) else 0.0
+        samples.sort()
+        med = 0.5 * (float(samples[127]) + float(samples[128]))
+        devs = np.abs(samples - np.float32(med))
+        devs.sort()
+        mad = 0.5 * (float(devs[127]) + float(devs[128]))
         return float(med + 5.5 * 1.4826 * mad)
 
     def compute_beltrami_salience(
@@ -201,29 +238,32 @@ class BeltramiMorseStrutFilter:
         load_directions: Optional[np.ndarray] = None,
     ) -> np.ndarray:
         """
-        Compute 3D Beltrami exterior-curl salience S = ||grad u_e x n_load||_2 (Theorems 2.5 & 2.8)
-        via vectorized 3D central differences.
+        Compute 3D Beltrami exterior-curl salience S = ||grad u_e x n_load||_2 (Theorems 2.5 & 2.8).
+        Dispatches to Rust `beltrami_morse_checkerboard_shield_f32` when native is enabled,
+        falling back cleanly to bit-equivalent vectorized NumPy (`np_beltrami_morse_shield`).
         """
-        u = np.asarray(u_strain, dtype=np.float32)
-        gz = np.zeros_like(u)
-        gy = np.zeros_like(u)
-        gx = np.zeros_like(u)
-        gz[1:-1] = 0.5 * (u[2:] - u[:-2])
-        gy[:, 1:-1] = 0.5 * (u[:, 2:] - u[:, :-2])
-        gx[:, :, 1:-1] = 0.5 * (u[:, :, 2:] - u[:, :, :-2])
-
+        u = np.ascontiguousarray(u_strain, dtype=np.float32)
         if load_directions is None:
-            nx, ny, nz = 1.0, 0.0, 0.0
+            ld = np.array([1.0, 0.0, 0.0], dtype=np.float32)
         else:
-            n_vec = np.asarray(load_directions, dtype=np.float32).reshape(-1)
-            n_norm = float(np.linalg.norm(n_vec))
-            if n_norm > 1e-12:
-                n_vec = n_vec / n_norm
-            else:
-                n_vec = np.array([1.0, 0.0, 0.0], dtype=np.float32)
-            nx, ny, nz = float(n_vec[0]), float(n_vec[1]), float(n_vec[2])
+            ld = np.asarray(load_directions, dtype=np.float32).reshape(-1)
+            if ld.size != 3 or float(np.linalg.norm(ld)) <= 1e-12:
+                ld = np.array([1.0, 0.0, 0.0], dtype=np.float32)
 
-        # S = ||grad(u) x n_load||_2
+        if self.use_native and _native is not None and u.ndim == 3 and np.all(np.isfinite(u)):
+            sal, _, _ = _native.native_beltrami_morse_shield(u, ld)
+            self.native_dispatch_count += 1
+            return sal
+
+        if _native is not None and u.ndim == 3:
+            sal, _, _ = _native.np_beltrami_morse_shield(u, ld)
+            return sal
+
+        gz = np.gradient(u, axis=0) if u.shape[0] > 1 else np.zeros_like(u)
+        gy = np.gradient(u, axis=1) if u.shape[1] > 1 else np.zeros_like(u)
+        gx = np.gradient(u, axis=2) if u.shape[2] > 1 else np.zeros_like(u)
+        ld_n = ld / max(float(np.linalg.norm(ld)), 1e-12)
+        nx, ny, nz = float(ld_n[0]), float(ld_n[1]), float(ld_n[2])
         sx = gy * nz - gz * ny
         sy = gz * nx - gx * nz
         sz = gx * ny - gy * nx
@@ -284,7 +324,11 @@ class BeltramiMorseStrutFilter:
             valid_mask &= ~np.asarray(washout_mask, dtype=bool).reshape(Z, Y, X)
 
         # 256-sample strided stack MAD floor
-        tau_mad = self.compute_spatial_mad_floor_256(salience, valid_mask)
+        tau_mad = self.compute_spatial_mad_floor_256(
+            salience, valid_mask, use_native=self.use_native
+        )
+        if self.use_native and _native is not None:
+            self.native_dispatch_count += 1
 
         # Thin-strut shield condition: high salience above MAD floor AND passes Morse gate
         shield_mask = (salience >= tau_mad) & is_morse & valid_mask
@@ -397,8 +441,9 @@ class TopoSnailOptimizer:
         target_volume_fraction: float = 0.25,
         simp_penalty: float = 3.0,
         density_floor: float = 1e-3,
-        backend: str = "numpy",
+        backend: str = "auto",
         chunk_z: int = 16,
+        use_native: Optional[bool] = None,
     ):
         self.grid_shape = tuple(grid_shape)
         self.voxel_size = tuple(voxel_size)
@@ -407,6 +452,8 @@ class TopoSnailOptimizer:
         self.density_floor = float(density_floor)
         self.backend = str(backend).lower()
         self.chunk_z = int(chunk_z)
+        self.use_native = _resolve_optimizer_native(self.backend, use_native)
+        self.native_dispatch_count: int = 0
 
         # Core engines
         self.engine = ThomsenTTIAnisotropicElasticEngine(
@@ -416,10 +463,12 @@ class TopoSnailOptimizer:
             simp_penalty=self.simp_penalty,
             density_floor=self.density_floor,
             chunk_z=self.chunk_z,
+            use_native=self.use_native,
         )
         self.splitter = TemporalLoadContinuitySplitter()
-        self.strut_filter = BeltramiMorseStrutFilter()
+        self.strut_filter = BeltramiMorseStrutFilter(use_native=self.use_native)
         self.cavity_enforcer = JordanCavityEnforcer()
+        self._cascade_state = np.full(8, 0.35355339, dtype=np.float32)
 
         # Optimizer state
         Z, Y, X = self.grid_shape
@@ -683,6 +732,20 @@ class TopoSnailOptimizer:
         m_nd = float(np.mean(4.0 * self.rho * (1.0 - self.rho)))
         binary_crispness = float(max(0.0, 1.0 - m_nd))
 
+        # Live Theorem 2.6 spherical cascade & Theorem 2.7 SO(6) rotor telemetry via native Rust when enabled
+        sphere_drift = 0.0
+        so6_trace_drift = 0.0
+        if self.use_native and _native is not None:
+            v_next, sphere_drift = _native.native_triad_cascade_step(
+                v_in=self._cascade_state, k_steps=4, gamma=0.05
+            )
+            self._cascade_state = v_next
+            _, _, so6_trace_drift, _ = self.engine.rotate_stiffness_from_so3(
+                self.engine.c_vti, np.eye(3, dtype=np.float64), return_diagnostics=True
+            )
+            self.native_dispatch_count += 2 + self.strut_filter.native_dispatch_count
+            self.strut_filter.native_dispatch_count = 0
+
         dt_ms = (time.perf_counter() - t0) * 1000.0
         self.current_step += 1
 
@@ -696,8 +759,8 @@ class TopoSnailOptimizer:
             trapped_beta2_count=trapped_count,
             equilibrium_residual=r_eq,
             max_density_change=max_delta_rho,
-            so6_trace_drift=0.0,
-            sphere_radial_drift=0.0,
+            so6_trace_drift=float(so6_trace_drift),
+            sphere_radial_drift=float(sphere_drift),
             step_duration_ms=dt_ms,
         )
         self.last_result = result

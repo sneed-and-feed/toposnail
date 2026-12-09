@@ -135,6 +135,44 @@ def _require_native_enabled() -> bool:
     }
 
 
+def is_native_disabled_by_env() -> bool:
+    """Return True when TOPOSNAIL_DISABLE_NATIVE explicitly opts out of Rust C-ABI dispatch."""
+    return os.environ.get("TOPOSNAIL_DISABLE_NATIVE", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
+_DISPATCH_LOCK = threading.Lock()
+_NATIVE_DISPATCH_STATS: Dict[str, int] = {
+    "compute_spatial_mad_floor_256_c": 0,
+    "so6_rotate_stiffness_f64": 0,
+    "so6_build_rotor_f64": 0,
+    "beltrami_morse_checkerboard_shield_f32": 0,
+    "skew_symmetric_triad_cascade_step_f32": 0,
+    "measure_preserving_donor_prune_and_triad_f32": 0,
+    "ebe_anisotropic_strain_and_so6_rotor_f32": 0,
+    "toposnail_step_iter": 0,
+}
+
+
+def _record_native_dispatch(symbol: str) -> None:
+    with _DISPATCH_LOCK:
+        _NATIVE_DISPATCH_STATS[symbol] = _NATIVE_DISPATCH_STATS.get(symbol, 0) + 1
+
+
+def get_native_dispatch_stats() -> Dict[str, int]:
+    """Return a snapshot of how many times each Rust C-ABI kernel actually executed."""
+    with _DISPATCH_LOCK:
+        return dict(_NATIVE_DISPATCH_STATS)
+
+
+def reset_native_dispatch_stats() -> None:
+    """Reset native C-ABI dispatch counters to zero."""
+    with _DISPATCH_LOCK:
+        for key in list(_NATIVE_DISPATCH_STATS.keys()):
+            _NATIVE_DISPATCH_STATS[key] = 0
+
+
 def _require_finite_scalar(name: str, value: float) -> float:
     fval = float(value)
     if not math.isfinite(fval):
@@ -553,10 +591,10 @@ def np_beltrami_morse_shield(
         ld = np.array([0.0, 0.0, 1.0], dtype=np.float32)
     nx, ny, nz = ld[0], ld[1], ld[2]
 
-    # Compute 3D gradient via central differences
-    gz = np.gradient(u, axis=0)
-    gy = np.gradient(u, axis=1)
-    gx = np.gradient(u, axis=2)
+    # Compute 3D gradient matching Rust safe_core.rs (central interior, 1-sided boundaries)
+    gz = np.gradient(u, axis=0) if GZ > 1 else np.zeros_like(u)
+    gy = np.gradient(u, axis=1) if GY > 1 else np.zeros_like(u)
+    gx = np.gradient(u, axis=2) if GX > 1 else np.zeros_like(u)
 
     # Beltrami exterior-curl: S = grad(u) x n_load
     sx = gy * nz - gz * ny
@@ -572,18 +610,16 @@ def np_beltrami_morse_shield(
     if m_washout is not None:
         salience[m_washout != 0] = 0.0
 
-    # 3-Point discrete Morse checkerboard test
+    # Vectorized 3-point discrete Morse checkerboard test (bit-identical to Rust safe_core.rs)
     cb_mask = np.zeros_like(u, dtype=np.uint8)
-    for z in range(1, GZ - 1):
-        for y in range(1, GY - 1):
-            for x in range(1, GX - 1):
-                uc = u[z, y, x]
-                ix = (uc - u[z, y, x - 1]) * (uc - u[z, y, x + 1])
-                iy = (uc - u[z, y - 1, x]) * (uc - u[z, y + 1, x])
-                iz = (uc - u[z - 1, y, x]) * (uc - u[z + 1, y, x])
-                if ix > 0.0 and iy > 0.0 and iz > 0.0:
-                    cb_mask[z, y, x] = 1
-                    salience[z, y, x] = 0.0
+    if GZ > 2 and GY > 2 and GX > 2:
+        uc = u[1:-1, 1:-1, 1:-1]
+        ix = (uc - u[1:-1, 1:-1, :-2]) * (uc - u[1:-1, 1:-1, 2:])
+        iy = (uc - u[1:-1, :-2, 1:-1]) * (uc - u[1:-1, 2:, 1:-1])
+        iz = (uc - u[:-2, 1:-1, 1:-1]) * (uc - u[2:, 1:-1, 1:-1])
+        is_cb = (ix > 0.0) & (iy > 0.0) & (iz > 0.0)
+        cb_mask[1:-1, 1:-1, 1:-1] = is_cb.astype(np.uint8)
+        salience[1:-1, 1:-1, 1:-1] = np.where(is_cb, np.float32(0.0), salience[1:-1, 1:-1, 1:-1])
 
     mad_floor = np_compute_spatial_mad_floor_256(salience, m_clock)
     return salience, mad_floor, cb_mask
@@ -616,7 +652,127 @@ def native_compute_mad_floor_256(
     p_clock = flat_clock.ctypes.data_as(ctypes.c_void_p) if flat_clock is not None else None
 
     val = _NATIVE_LIB.compute_spatial_mad_floor_256_c(p_sal, p_clock, total_vox)
+    _record_native_dispatch("compute_spatial_mad_floor_256_c")
     return float(val)
+
+
+def native_build_so6_kelvin_rotor_f64(r3: np.ndarray) -> Tuple[np.ndarray, float]:
+    """
+    Lift a (3, 3) SO(3) rotation matrix to a full-precision float64 (6, 6) SO(6)
+    Kelvin-Mandel rotor via Rust `so6_rotate_stiffness_f64(r3, NULL, m6_out, &err)`.
+    """
+    r_f64 = _require_finite_array("r3", np.ascontiguousarray(r3, dtype=np.float64))
+    if r_f64.shape != (3, 3):
+        raise ValueError(f"r3 must have shape (3, 3), got {r_f64.shape}")
+
+    if is_available() and hasattr(_NATIVE_LIB, "so6_rotate_stiffness_f64"):
+        m6_out = np.zeros((6, 6), dtype=np.float64)
+        ortho_err = ctypes.c_double(0.0)
+        rc = int(_NATIVE_LIB.so6_rotate_stiffness_f64(
+            r_f64.ctypes.data_as(ctypes.c_void_p),
+            None,
+            m6_out.ctypes.data_as(ctypes.c_void_p),
+            ctypes.byref(ortho_err),
+        ))
+        if rc != 0:
+            raise ValueError(f"so6_rotate_stiffness_f64 rejected input (rc={rc})")
+        _record_native_dispatch("so6_build_rotor_f64")
+        return m6_out, float(ortho_err.value)
+
+    m6 = np_build_so6_kelvin_rotor(r_f64)
+    err = float(np.max(np.abs(m6.T @ m6 - np.eye(6, dtype=np.float64))))
+    return m6, err
+
+
+def native_rotate_stiffness_f64(
+    r3: np.ndarray,
+    c_vti: np.ndarray,
+) -> Tuple[np.ndarray, float]:
+    """
+    Rotate a float64 (6, 6) Kelvin-Mandel stiffness matrix C_rot = M(R) C M(R)^T
+    via Rust `so6_rotate_stiffness_f64` preserving full IEEE-754 float64 precision.
+    """
+    r_f64 = _require_finite_array("r3", np.ascontiguousarray(r3, dtype=np.float64))
+    c_f64 = _require_finite_array("c_vti", np.ascontiguousarray(c_vti, dtype=np.float64))
+    if r_f64.shape != (3, 3):
+        raise ValueError(f"r3 must have shape (3, 3), got {r_f64.shape}")
+    if c_f64.shape != (6, 6):
+        raise ValueError(f"c_vti must have shape (6, 6), got {c_f64.shape}")
+
+    if is_available() and hasattr(_NATIVE_LIB, "so6_rotate_stiffness_f64"):
+        c_rot_out = np.zeros((6, 6), dtype=np.float64)
+        ortho_err = ctypes.c_double(0.0)
+        rc = int(_NATIVE_LIB.so6_rotate_stiffness_f64(
+            r_f64.ctypes.data_as(ctypes.c_void_p),
+            c_f64.ctypes.data_as(ctypes.c_void_p),
+            c_rot_out.ctypes.data_as(ctypes.c_void_p),
+            ctypes.byref(ortho_err),
+        ))
+        if rc != 0:
+            raise ValueError(f"so6_rotate_stiffness_f64 rejected input (rc={rc})")
+        _record_native_dispatch("so6_rotate_stiffness_f64")
+        return c_rot_out, float(ortho_err.value)
+
+    m6 = np_build_so6_kelvin_rotor(r_f64)
+    err = float(np.max(np.abs(m6.T @ m6 - np.eye(6, dtype=np.float64))))
+    return (m6 @ c_f64 @ m6.T), err
+
+
+def native_ebe_anisotropic_strain_f32(
+    rho: np.ndarray,
+    disp_nodal: np.ndarray,
+    angles: Optional[np.ndarray] = None,
+    c_tti_base: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, np.ndarray, float]:
+    """
+    Evaluate fused Rust centroid EBE strain energy, von Mises stress, and SO(6) rotor
+    orthogonality error via `ebe_anisotropic_strain_and_so6_rotor_f32`.
+    """
+    rho_arr = _require_finite_array("rho", np.ascontiguousarray(rho, dtype=np.float32))
+    if rho_arr.ndim != 3:
+        raise ValueError(f"rho must be 3D (gz, gy, gx), got {rho_arr.shape}")
+    gz, gy, gx = rho_arr.shape
+    disp_arr = _require_finite_array("disp_nodal", np.ascontiguousarray(disp_nodal, dtype=np.float32).ravel())
+    expected_dofs = (gz + 1) * (gy + 1) * (gx + 1) * 3
+    if disp_arr.size != expected_dofs:
+        raise ValueError(f"disp_nodal length {disp_arr.size} != expected {expected_dofs}")
+
+    ang_arr = None
+    if angles is not None:
+        ang_arr = _require_finite_array("angles", np.ascontiguousarray(angles, dtype=np.float32).ravel())
+        if ang_arr.size != gz * gy * gx * 3:
+            raise ValueError(f"angles length {ang_arr.size} != {gz * gy * gx * 3}")
+
+    c_arr = None
+    if c_tti_base is not None:
+        c_arr = _require_finite_array("c_tti_base", np.ascontiguousarray(c_tti_base, dtype=np.float32).ravel())
+        if c_arr.size != 36:
+            raise ValueError(f"c_tti_base must have 36 elements, got {c_arr.size}")
+
+    u_out = np.zeros((gz, gy, gx), dtype=np.float32)
+    vm_out = np.zeros((gz, gy, gx), dtype=np.float32)
+    err_out = ctypes.c_float(0.0)
+
+    if is_available() and hasattr(_NATIVE_LIB, "ebe_anisotropic_strain_and_so6_rotor_f32"):
+        rc = int(_NATIVE_LIB.ebe_anisotropic_strain_and_so6_rotor_f32(
+            rho_arr.ctypes.data_as(ctypes.c_void_p),
+            disp_arr.ctypes.data_as(ctypes.c_void_p),
+            ang_arr.ctypes.data_as(ctypes.c_void_p) if ang_arr is not None else None,
+            c_arr.ctypes.data_as(ctypes.c_void_p) if c_arr is not None else None,
+            gz,
+            gy,
+            gx,
+            u_out.ctypes.data_as(ctypes.c_void_p),
+            vm_out.ctypes.data_as(ctypes.c_void_p),
+            None,
+            ctypes.byref(err_out),
+        ))
+        if rc != 0:
+            raise ValueError(f"ebe_anisotropic_strain_and_so6_rotor_f32 rejected input (rc={rc})")
+        _record_native_dispatch("ebe_anisotropic_strain_and_so6_rotor_f32")
+        return u_out, vm_out, float(err_out.value)
+
+    raise RuntimeError("Native toposnail_rs library unavailable for ebe_anisotropic_strain_and_so6_rotor_f32")
 
 
 def native_so6_rotate_stiffness(
@@ -649,6 +805,7 @@ def native_so6_rotate_stiffness(
         ))
         if rc != 0:
             raise ValueError(f"so6_rotate_stiffness_f64 rejected input (rc={rc})")
+        _record_native_dispatch("so6_rotate_stiffness_f64")
         return c_rot_out.astype(np.float32), float(ortho_err.value)
     else:
         # Fallback to NumPy
@@ -714,6 +871,7 @@ def native_beltrami_morse_shield(
     ))
     if rc != 0:
         raise ValueError(f"beltrami_morse_checkerboard_shield_f32 rejected input (rc={rc})")
+    _record_native_dispatch("beltrami_morse_checkerboard_shield_f32")
     return sal_out, float(mad_floor_out.value), cb_out
 
 
@@ -765,6 +923,7 @@ def native_triad_cascade_step(
         ))
         if rc != 0:
             raise ValueError(f"skew_symmetric_triad_cascade_step_f32 rejected input (rc={rc})")
+        _record_native_dispatch("skew_symmetric_triad_cascade_step_f32")
         return v_out, float(drift_out.value)
     else:
         # NumPy fallback: exact unit-sphere normalization
@@ -816,6 +975,7 @@ def native_measure_preserving_prune(
         ))
         if rc != 0:
             raise ValueError(f"measure_preserving_donor_prune_and_triad_f32 rejected input (rc={rc})")
+        _record_native_dispatch("measure_preserving_donor_prune_and_triad_f32")
         return rho_out.reshape((gz, gy, gx)), float(act_vol_out.value)
     else:
         return rho_in.reshape((gz, gy, gx)), float(target_vol_f)
@@ -897,6 +1057,7 @@ class NativeTopoOptimizerArenaWrapper:
         rad_f = _require_finite_scalar("filter_radius", filter_radius)
         dt_f = _require_finite_scalar("dt", dt)
         if self._arena_ptr and self._step_iter_fn is not None:
+            _record_native_dispatch("toposnail_step_iter")
             return float(self._step_iter_fn(
                 self._arena_ptr,
                 vol_f,

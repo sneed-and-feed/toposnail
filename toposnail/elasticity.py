@@ -33,6 +33,21 @@ from typing import Any, Dict, Optional, Tuple, Union
 
 import numpy as np
 
+try:
+    from . import _optimizer_native as _native
+except ImportError:
+    _native = None  # type: ignore[assignment]
+
+
+def _resolve_use_native(use_native: Optional[bool]) -> bool:
+    if use_native is False:
+        return False
+    if _native is None:
+        return False
+    if use_native is None and _native.is_native_disabled_by_env():
+        return False
+    return bool(_native.is_available())
+
 # Canonical 8-node local offsets (dz, dy, dx) for Q1 trilinear hexahedral elements
 NODE_OFFSETS: Tuple[Tuple[int, int, int], ...] = (
     (0, 0, 0),
@@ -126,12 +141,15 @@ class ThomsenTTIAnisotropicElasticEngine:
         simp_penalty: float = 3.0,
         density_floor: float = 1e-3,
         chunk_z: int = 16,
+        use_native: Optional[bool] = None,
     ):
         self.grid_shape = tuple(grid_shape)
         self.voxel_size = tuple(voxel_size)
         self.simp_penalty = float(simp_penalty)
         self.density_floor = float(density_floor)
         self.chunk_z = int(chunk_z)
+        self.use_native = _resolve_use_native(use_native)
+        self.native_dispatch_count: int = 0
 
         if material is not None:
             self.material = material
@@ -314,12 +332,21 @@ class ThomsenTTIAnisotropicElasticEngine:
             return np.matmul(Rz, Ry)
 
     @staticmethod
-    def build_kelvin_mandel_so6_rotor(r3: np.ndarray) -> np.ndarray:
+    def build_kelvin_mandel_so6_rotor(
+        r3: np.ndarray,
+        *,
+        use_native: Optional[bool] = None,
+    ) -> np.ndarray:
         """
         Lift a 3D rotation matrix R in SO(3) [..., 3, 3] to the exact orthogonal
         6x6 Kelvin-Mandel stiffness rotor M(R) in SO(6) [..., 6, 6] (Theorem 2.7).
+        Automatically dispatches single (3, 3) matrices to Rust `so6_rotate_stiffness_f64`
+        when the native library is available unless opted out (`use_native=False`).
         """
         R = np.asarray(r3, dtype=np.float64)
+        if R.shape == (3, 3) and _resolve_use_native(use_native) and np.all(np.isfinite(R)):
+            m6, _ = _native.native_build_so6_kelvin_rotor_f64(R)
+            return m6
         orig_shape = R.shape[:-2]
         s2 = np.sqrt(2.0)
 
@@ -384,8 +411,59 @@ class ThomsenTTIAnisotropicElasticEngine:
         return M
 
     def compute_so6_kelvin_rotor(self, r_so3: np.ndarray) -> np.ndarray:
-        """Alias for build_kelvin_mandel_so6_rotor."""
-        return self.build_kelvin_mandel_so6_rotor(r_so3)
+        """Lift R in SO(3) to SO(6), dispatching to Rust `so6_rotate_stiffness_f64` when enabled."""
+        R = np.asarray(r_so3, dtype=np.float64)
+        if self.use_native and R.shape == (3, 3) and np.all(np.isfinite(R)):
+            m6, _ = _native.native_build_so6_kelvin_rotor_f64(R)
+            self.native_dispatch_count += 1
+            return m6
+        return self.build_kelvin_mandel_so6_rotor(R, use_native=self.use_native)
+
+    def rotate_stiffness_from_so3(
+        self,
+        c_vti: np.ndarray,
+        r_so3: np.ndarray,
+        return_diagnostics: bool = False,
+    ) -> Union[np.ndarray, Tuple[np.ndarray, float, float, float]]:
+        """
+        Rotate 6x6 Kelvin-Mandel stiffness tensor directly from SO(3) frame R:
+        C_rot = M(R) @ C_vti @ M(R).T, dispatching single (3, 3) frames to Rust
+        `so6_rotate_stiffness_f64` when `self.use_native` is True.
+        """
+        C = np.asarray(c_vti, dtype=np.float64)
+        R = np.asarray(r_so3, dtype=np.float64)
+        if self.use_native and R.shape == (3, 3) and C.shape == (6, 6) and np.all(np.isfinite(R)) and np.all(np.isfinite(C)):
+            C_rot, so6_ortho_err = _native.native_rotate_stiffness_f64(R, C)
+            self.native_dispatch_count += 1
+            if not return_diagnostics:
+                return C_rot
+            trace_drift = float(abs(np.trace(C_rot) - np.trace(C)))
+            frob_drift = float(abs(np.linalg.norm(C_rot, ord="fro") - np.linalg.norm(C, ord="fro")))
+            return C_rot, so6_ortho_err, trace_drift, frob_drift
+
+        M = self.build_kelvin_mandel_so6_rotor(R, use_native=False)
+        return self.rotate_stiffness_tensor(C, M, return_diagnostics=return_diagnostics)
+
+    def compute_centroid_ebe_native(
+        self,
+        rho: np.ndarray,
+        disp_nodal: np.ndarray,
+        angles: Optional[np.ndarray] = None,
+    ) -> Tuple[np.ndarray, np.ndarray, float]:
+        """
+        Invoke fused Rust centroid EBE strain energy + von Mises + SO(6) rotor kernel
+        (`ebe_anisotropic_strain_and_so6_rotor_f32`) when native library is enabled.
+        """
+        if not self.use_native or _native is None:
+            raise RuntimeError("Native Rust backend disabled or unavailable")
+        u_out, vm_out, ortho_err = _native.native_ebe_anisotropic_strain_f32(
+            rho=rho,
+            disp_nodal=disp_nodal,
+            angles=angles,
+            c_tti_base=self.c_vti.astype(np.float32),
+        )
+        self.native_dispatch_count += 1
+        return u_out, vm_out, ortho_err
 
     def rotate_stiffness_tensor(
         self,
