@@ -899,8 +899,10 @@ mod tests {
         assert!(err_id <= 1e-7, "SO(6) rotor error at identity: {}", err_id);
 
         let theta = 30.0f32.to_radians();
-        let ct = theta.cos();
-        let st = theta.sin();
+        // Use the crate's deterministic #![no_std] trig (f64 polynomial -> f32) instead of
+        // host f32::cos/f32::sin, which Miri intentionally perturbs by several random ULPs.
+        let ct = fast_cos(theta);
+        let st = fast_sin(theta);
         let r_rot = [ct, 0.0, st, 0.0, 1.0, 0.0, -st, 0.0, ct];
         let mut m6 = [0.0f32; 36];
         build_so6_kelvin_rotor(&r_rot, &mut m6);
@@ -912,13 +914,16 @@ mod tests {
         let tr_base: f32 = (0..6).map(|i| C_TTI_BASE_DEFAULT[i * 6 + i]).sum();
         let tr_rot: f32 = (0..6).map(|i| c_rot[i * 6 + i]).sum();
         let tr_diff = abs_f32(tr_rot - tr_base);
-        // Miri intentionally perturbs host f32::cos/f32::sin by several ULPs.
-        let tr_tol = if cfg!(miri) { 5e-5 } else { 1e-5 };
-        assert!(tr_diff <= tr_tol, "Trace conservation error: {}", tr_diff);
+        assert!(tr_diff <= 1e-5, "Trace conservation error: {}", tr_diff);
 
         let theta_f64 = 30.0f64.to_radians();
-        let ct_f64 = theta_f64.cos();
-        let st_f64 = theta_f64.sin();
+        let ct_raw = theta_f64.cos();
+        let st_raw = theta_f64.sin();
+        // Renormalize (cos, sin) onto S^1 so host libm ULP jitter under Miri cannot
+        // contaminate the input SO(3) rotation's orthogonality.
+        let inv_r_f64 = 1.0 / (ct_raw * ct_raw + st_raw * st_raw).sqrt();
+        let ct_f64 = ct_raw * inv_r_f64;
+        let st_f64 = st_raw * inv_r_f64;
         let r_f64 = [ct_f64, 0.0, st_f64, 0.0, 1.0, 0.0, -st_f64, 0.0, ct_f64];
         let mut m6_f64 = [0.0f64; 36];
         build_so6_kelvin_rotor_f64(&r_f64, &mut m6_f64);

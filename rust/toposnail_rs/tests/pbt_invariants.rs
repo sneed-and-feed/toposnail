@@ -60,10 +60,17 @@ fn alloc_heap_arena() -> Box<TopoStateArena> {
     }
 }
 
+fn unit_cos_sin_f64(angle: f64) -> (f64, f64) {
+    let c = angle.cos();
+    let s = angle.sin();
+    let inv = 1.0 / (c * c + s * s).sqrt();
+    (c * inv, s * inv)
+}
+
 fn euler_zyx_so3_f64(phi: f64, theta: f64, psi: f64) -> [f64; 9] {
-    let (cp, sp) = (phi.cos(), phi.sin());
-    let (ct, st) = (theta.cos(), theta.sin());
-    let (cs, ss) = (psi.cos(), psi.sin());
+    let (cp, sp) = unit_cos_sin_f64(phi);
+    let (ct, st) = unit_cos_sin_f64(theta);
+    let (cs, ss) = unit_cos_sin_f64(psi);
     [
         cp * ct,
         cp * st * ss - sp * cs,
@@ -77,15 +84,12 @@ fn euler_zyx_so3_f64(phi: f64, theta: f64, psi: f64) -> [f64; 9] {
     ]
 }
 
-fn dip_rotation_so3_f64(theta: f64) -> [f64; 9] {
-    let (c, s) = (theta.cos(), theta.sin());
+fn dip_rotation_so3_from_cs_f64(c: f64, s: f64) -> [f64; 9] {
     [c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c]
 }
 
 /// Exact closed-form `kelvinMandelDipRotor` from `formalization/OcclusionTriad.lean` (lines 399-419).
-fn lean_kelvin_mandel_dip_rotor_f64(theta: f64) -> [f64; 36] {
-    let c = theta.cos();
-    let s = theta.sin();
+fn lean_kelvin_mandel_dip_rotor_from_cs_f64(c: f64, s: f64) -> [f64; 36] {
     let s2 = core::f64::consts::SQRT_2;
     let mut m = [0.0f64; 36];
     m[0] = c * c;
@@ -391,10 +395,11 @@ fn pbt_thm27_so6_kelvin_mandel_rotor_and_coercivity() {
             let eps: [f64; 6] = eps_vec.try_into().unwrap();
 
             // 1. Exact closed-form match against Lean `kelvinMandelDipRotor(theta)`
-            let r_dip = dip_rotation_so3_f64(theta);
+            let (c_dip, s_dip) = unit_cos_sin_f64(theta);
+            let r_dip = dip_rotation_so3_from_cs_f64(c_dip, s_dip);
             let mut m6_dip = [0.0f64; 36];
             build_so6_kelvin_rotor_f64(&r_dip, &mut m6_dip);
-            let m6_lean = lean_kelvin_mandel_dip_rotor_f64(theta);
+            let m6_lean = lean_kelvin_mandel_dip_rotor_from_cs_f64(c_dip, s_dip);
             for idx in 0..36 {
                 prop_assert!(
                     (m6_dip[idx] - m6_lean[idx]).abs() <= 1.0e-14,
